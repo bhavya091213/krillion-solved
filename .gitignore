@@ -1,0 +1,15 @@
+# Sign-in session (cookies, browser profile) - never commit
+.auth/
+
+# Scraped game data stays local (the answer sets are the site author's work)
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Env files
+.env
+.env.*
+!.env.example

@@ -12,7 +12,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from playwright.sync_api import Page, Response
+from playwright.sync_api import Page, Response, Route
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from common import SITE
@@ -27,6 +27,7 @@ PAGE_SETTLE_MS = 3500
 STEP_MS = 700
 DIVE_TIMEOUT_SECONDS = 420
 NUDGE_AFTER_SECONDS = 8
+REVEAL_FETCH_TIMEOUT_MS = 120_000
 PROGRESS_BUTTONS = ("SURFACE", "DESCEND", "BEGIN DESCENT")
 
 
@@ -79,30 +80,55 @@ def _click_if_visible(page: Page, text: str | re.Pattern[str]) -> bool:
         return False
 
 
+def _record(url: str, status: int, read_text, capture: Capture) -> None:
+    if status != 200:
+        capture.errors.append(f"{url}: HTTP {status}")
+        return
+    try:
+        payload = json.loads(read_text())
+    except Exception as exc:  # non-JSON or aborted response; reported by step()
+        detail = str(exc).splitlines()[0][:200] if str(exc) else ""
+        capture.errors.append(f"{url}: {type(exc).__name__} {detail}".rstrip())
+        return
+    if not isinstance(payload, dict):
+        capture.errors.append(f"{url}: unexpected JSON shape")
+    elif url.endswith("/reveal"):
+        capture.reveal = payload
+    else:
+        capture.meta = payload
+
+
 def _listen(page: Page, source: Source, game: int, capture: Capture):
+    """Record the game's prompts and its reveal as the page loads them.
+
+    The reveal is carried through a route rather than read from the response
+    event: the largest ones (tens of MB) are evicted from Chrome's response
+    buffer before their body can be read there. The route passes the page's
+    own request through unchanged and hands the page the same response.
+    """
     game_url = source.api_url(game)
+    reveal_url = f"{game_url}/reveal"
 
     def on_response(response: Response) -> None:
-        url = response.url.split("?")[0]
-        if url not in (game_url, f"{game_url}/reveal"):
-            return
-        if response.status != 200:
-            capture.errors.append(f"{url}: HTTP {response.status}")
-            return
+        if response.url.split("?")[0] == game_url:
+            _record(game_url, response.status, response.text, capture)
+
+    def on_reveal(route: Route) -> None:
         try:
-            payload = json.loads(response.text())
-        except Exception as exc:  # non-JSON or aborted response; reported by run_dive
-            capture.errors.append(f"{url}: {type(exc).__name__}")
+            response = route.fetch(timeout=REVEAL_FETCH_TIMEOUT_MS)
+        except Exception as exc:
+            capture.errors.append(f"{reveal_url}: {type(exc).__name__}")
+            route.abort()
             return
-        if not isinstance(payload, dict):
-            capture.errors.append(f"{url}: unexpected JSON shape")
-        elif url.endswith("/reveal"):
-            capture.reveal = payload
-        else:
-            capture.meta = payload
+        _record(reveal_url, response.status, response.text, capture)
+        route.fulfill(response=response)
+
+    def is_reveal(url: str) -> bool:
+        return url.split("?")[0] == reveal_url
 
     page.on("response", on_response)
-    return on_response
+    page.route(is_reveal, on_reveal)
+    return on_response, is_reveal, on_reveal
 
 
 def choose_archive_day(page: Page, day: int) -> None:
@@ -150,7 +176,9 @@ class DiveRun:
         self.capture = Capture()
         self.started = time.monotonic()
         self._idle_since = self.started
-        self._handler = _listen(page, source, game, self.capture)
+        self._on_response, self._is_reveal, self._on_reveal = _listen(
+            page, source, game, self.capture
+        )
 
     def open(self) -> None:
         self.page.goto(self.source.page_url(self.game), wait_until="domcontentloaded")
@@ -183,4 +211,5 @@ class DiveRun:
         return time.monotonic() - self.started
 
     def close(self) -> None:
-        self.page.remove_listener("response", self._handler)
+        self.page.remove_listener("response", self._on_response)
+        self.page.unroute(self._is_reveal, self._on_reveal)

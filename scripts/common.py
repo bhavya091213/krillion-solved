@@ -1,17 +1,19 @@
 """Shared paths and constants for the Krillion scripts."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTH_DIR = ROOT / ".auth"
 PROFILE_DIR = AUTH_DIR / "chrome-profile"
-STORAGE_STATE = AUTH_DIR / "storage_state.json"
 
 SITE = "https://krillion.io"
 ACCOUNT_URL = f"{SITE}/account"
 # The account page shows this button only while signed out.
 SIGN_IN_BUTTON_NAME = "Continue with Google"
 ACCOUNT_HEADING = "My Krillion"
+# The account page shows this button only while signed in.
+SIGN_OUT_PATTERN = re.compile(r"sign\s*out", re.IGNORECASE)
 
 CHROME_CANDIDATES = (
     Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),

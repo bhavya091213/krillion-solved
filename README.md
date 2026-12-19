@@ -19,14 +19,21 @@ Uses the installed Google Chrome, so no Playwright browser download is needed.
 .venv\Scripts\python scripts\login.py
 ```
 
-Chrome opens with a separate profile. Sign in with Google by hand. The session
-is saved to `.auth/storage_state.json`, which is git-ignored.
+Chrome opens with a separate profile. Sign in with Google by hand and stay on
+the account page until Chrome closes.
+
+Krillion signs in through Firebase, which keeps its token in the browser's
+IndexedDB, not in a cookie. So the profile folder `.auth/chrome-profile` is the
+stored sign-in, and scripts reuse it through `scripts/session.py`. It is
+git-ignored. It also holds a Google sign-in, so treat that folder like a
+password.
 
 ```powershell
 .venv\Scripts\python scripts\check_auth.py
 ```
 
-confirms the saved session still works.
+confirms the saved sign-in still works. Only one browser can use the profile at
+a time.
 
 ## Ground rules
 

@@ -33,7 +33,7 @@ from session import NotSignedInError, is_signed_in, signed_in_context
 REVEALS_DIR = ROOT / "data" / "reveals"
 EXPECTED_ROUNDS = 7
 DEFAULT_TABS = 4
-MAX_TABS = 6
+MAX_TABS = 12
 DEFAULT_STAGGER_RANGE = (4.0, 9.0)
 MAX_CONSECUTIVE_FAILURES = 3
 LOOP_STEP_MS = 500

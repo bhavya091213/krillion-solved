@@ -18,6 +18,12 @@ from playwright.sync_api import BrowserContext, Page, sync_playwright
 from common import ACCOUNT_URL, PROFILE_DIR, SIGN_OUT_PATTERN
 
 SIGN_OUT_WAIT_MS = 20000
+# Several games play in separate tabs; keep timers in non-front tabs running at full speed.
+BACKGROUND_TAB_ARGS = (
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+)
 
 
 class NotSignedInError(RuntimeError):
@@ -30,7 +36,7 @@ def signed_in_context(headless: bool = True) -> Iterator[BrowserContext]:
         raise NotSignedInError("No saved profile. Run: python scripts/login.py")
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(PROFILE_DIR), channel="chrome", headless=headless
+            str(PROFILE_DIR), channel="chrome", headless=headless, args=list(BACKGROUND_TAB_ARGS)
         )
         try:
             yield context

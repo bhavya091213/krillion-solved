@@ -115,10 +115,15 @@ def main() -> int:
     chrome = None
     try:
         if cdp_is_up(endpoint):
-            print("Attaching to the Chrome that is already open.", flush=True)
-        else:
-            chrome = launch_chrome(args.port)
-            wait_for_cdp(endpoint)
+            # Never attach to a browser we did not start: it could be an everyday profile.
+            print(
+                f"Something is already listening on port {args.port}. "
+                "Close that browser or pass a different --port.",
+                file=sys.stderr,
+            )
+            return 2
+        chrome = launch_chrome(args.port)
+        wait_for_cdp(endpoint)
         print(
             f"Click '{SIGN_IN_BUTTON_NAME}' on {ACCOUNT_URL}, sign in, and stay on that page.\n"
             f"Waiting up to {args.timeout}s...",

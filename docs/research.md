@@ -99,6 +99,50 @@ gaps but is poor at deciding membership.
 - Third-party sites publish daily answers (thewordfinder.com has per-day
   pages). Useful as a cross-check.
 
+## Update: the reveal gives full answer sets
+
+Finishing a dive makes the page load a reveal with **every accepted answer for
+each of the seven prompts, with its tier** (and sometimes a one-line quip).
+Archive day 3 had 35 to 98 answers per prompt. A dive does not need correct
+answers to finish, so each dive yields its full labelled answer set.
+
+Consequences:
+
+- Training data is roughly 60 answers x ~1,600 prompts, on the order of
+  100,000 labelled (prompt, answer, tier) rows, not 1,600.
+- Category membership and tier prediction are fully supervised.
+- A prompt can have more than one Krillion (day 3, prompt 5 had two).
+- The revealed list is canonical answers. Aliases are not shown.
+
+## Update: second research pass on model type
+
+Two independent reviews (one told to make the best case for a transformer, one
+told to compare families even-handedly) reached the same shape:
+
+1. **Split the problem in three.** Is X in the category? How familiar is X?
+   Which deep answer would the curator pick?
+2. **Use a transformer where world knowledge is needed**: proposing candidate
+   answers for a prompt nobody has seen, and judging membership. A local
+   open-weight model (for example Qwen3, Apache-2.0) fits on consumer hardware.
+3. **Pick the Krillion with a ranker**, scored within each prompt and
+   normalised with a softmax so the outputs are real probabilities. Start with
+   LightGBM on familiarity and embedding features. Try a small cross-encoder
+   (for example Qwen3-Reranker-0.6B) with the same side features, and keep it
+   only if it clearly beats the trees.
+4. **An end-to-end generator is the weak option.** It returns typical answers,
+   it is poorly calibrated on long-tail popularity, and rarity here is relative
+   to a hidden curated list. Its useful role is raising candidate recall.
+5. **Optimise expected points, not P(Krillion).** Submit the answer maximising
+   `P(accepted) * sum over tiers of P(tier) * points(tier)`. A confident deep
+   cut (85) can beat a risky gem guess.
+6. **Measure candidate recall first.** If the gem is not in the candidate pool
+   nothing downstream can find it.
+
+Both reviews assumed about 1,600 labels. With full answer sets the cross-encoder
+and the membership model have far more to learn from, so they deserve a real
+trial rather than being a fallback. Estimated ceilings (10 to 20% top-1,
+30 to 50% top-10) are the reviewers' guesses, not measurements.
+
 ## Access notes
 
 - The site has no terms page. `robots.txt` disallows `/api/` for crawlers.
@@ -108,8 +152,6 @@ gaps but is poor at deciding membership.
 
 ## Open questions
 
-- What the end-of-dive reveal contains beyond the Krillion (full tier lists or
-  only the gem). Decides how many labels each dive yields.
 - Which familiarity source the site uses per prompt type. The per-prompt
   correlation of each signal with revealed tiers will show this.
 - Whether the Krillion really sits in a non-monotonic band. Inferred from the

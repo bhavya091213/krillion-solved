@@ -94,7 +94,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <header class="band">
 <div class="wrap">
 <h1>Krillion solver map</h1>
-<p>The trained local ranker finds the Krillion 7.8% of the time on development prompts and 3.8% on the locked test. The only live Krillion so far came from a chat model.</p>
+<p>The trained local ranker finds the Krillion 7.8% of the time on development prompts and 3.8% on the locked test. The only live Krillion so far came from a chat model. A local points policy now scores 520 of 700 on a live day, and a chat model shown examples from similar past prompts is the best candidate source measured.</p>
 </div>
 </header>
 <nav aria-label="Approaches"><div class="scroll" id="nav">
@@ -106,6 +106,10 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <a href="#similar">Similar prompts</a>
 <a href="#taste">Taste types</a>
 <a href="#chat">Chat curator</a>
+<a href="#distill">Distillation</a>
+<a href="#generate">Candidate generation</a>
+<a href="#points">Points policy</a>
+<a href="#pool">Wikipedia pool</a>
 <a href="#live-solver">Live solver</a>
 <a href="#live-games">Live games</a>
 <a href="#test">Locked test</a>
@@ -117,7 +121,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <h2>Current pipeline</h2>
 <figure class="fig">
 <div class="scroll">
-<svg viewBox="0 0 1090 470" role="img" aria-label="Current Krillion pipeline: the prompt feeds a trained local route (candidate pool, acceptance filter, features, tuned tree ensemble, ranked guesses) and a chat-model route (chat-model guesses typed into the game); a planned distillation branch turns chat-model ratings into a small local model that feeds the tree.">
+<svg viewBox="0 0 1090 470" role="img" aria-label="Current Krillion pipeline: the prompt feeds a trained local route (candidate pool, acceptance filter, features, tuned tree ensemble, ranked guesses) and a chat-model route (chat-model guesses typed into the game); a points policy picks six guesses for score; a planned distillation branch turns chat-model ratings into a small local model that feeds the tree.">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <text class="rl" x="160" y="26">Trained route, runs locally</text>
 <text class="rl" x="160" y="262">Chat-model route</text>
@@ -135,9 +139,14 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <text class="m" x="174" y="106">40 similar past prompts</text>
 <text class="m" x="174" y="122">+ 20,000 nearest answers</text></a>
 
-<a href="#live-solver"><rect class="bx" x="160" y="168" width="180" height="58" rx="10" stroke-dasharray="6 4"/>
+<a href="#pool"><rect class="bx" x="160" y="168" width="180" height="58" rx="10" stroke-dasharray="6 4"/>
 <text class="t" x="174" y="192">Wikipedia title pool</text>
-<text class="s" x="174" y="212">in progress</text></a>
+<text class="s" x="174" y="212">built, not wired in</text></a>
+
+<a href="#points"><rect class="bx" x="380" y="168" width="370" height="58" rx="10"/>
+<text class="t" x="394" y="192">Points policy: tier model + 6-guess plan</text>
+<text class="s" x="394" y="212">39.2 points per round; Day 158: 520 points</text></a>
+<line class="ln" x1="460" y1="140" x2="460" y2="166" marker-end="url(#ar)"/>
 
 <a href="#live-solver"><rect class="bx" x="380" y="40" width="160" height="100" rx="10"/>
 <text class="t" x="394" y="64">Acceptance filter</text>
@@ -176,10 +185,10 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <!-- row 2 -->
 <line class="ln" x1="65" y1="140" x2="65" y2="312"/>
 <line class="ln" x1="65" y1="312" x2="158" y2="312" marker-end="url(#ar)"/>
-<a href="#chat"><rect class="bx" x="160" y="272" width="380" height="80" rx="10"/>
-<text class="t" x="174" y="296">Chat-model guesses</text>
-<text class="s" x="174" y="318">blind pick test: top-1 18.3%, top-5 50.0%</text>
-<text class="m" x="174" y="338">from the prompt text only</text></a>
+<a href="#generate"><rect class="bx" x="160" y="272" width="380" height="80" rx="10"/>
+<text class="t" x="174" y="296">Chat-model candidates, with examples</text>
+<text class="s" x="174" y="318">Krillion first: 20% large model, 7% small</text>
+<text class="m" x="174" y="338">from the prompt text + similar past prompts</text></a>
 <line class="ln" x1="540" y1="312" x2="578" y2="312" marker-end="url(#ar)"/>
 <text class="m" x="559" y="304" text-anchor="middle">typed</text>
 <a href="#live-games"><rect class="bx" x="580" y="272" width="170" height="80" rx="10"/>
@@ -189,9 +198,9 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 
 <!-- row 3 planned -->
 <line class="dl" x1="350" y1="352" x2="350" y2="388" marker-end="url(#ar)"/>
-<rect class="bx" x="160" y="390" width="380" height="64" rx="10" stroke-dasharray="6 4"/>
+<a href="#distill"><rect class="bx" x="160" y="390" width="380" height="64" rx="10" stroke-dasharray="6 4"/>
 <text class="t" x="174" y="416">Chat-model ratings of candidates</text>
-<text class="m" x="174" y="438">training labels, pilot running</text>
+<text class="m" x="174" y="438">pilot done: top-1 8.1% to 18.8% on 160 prompts</text></a>
 <line class="dl" x1="540" y1="422" x2="578" y2="422" marker-end="url(#ar)"/>
 <rect class="bx" x="580" y="390" width="170" height="64" rx="10" stroke-dasharray="6 4"/>
 <text class="t" x="594" y="416">Small local model</text>
@@ -207,11 +216,12 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <div class="kpis">
 <div class="kpi"><b>7.8%</b><span>top-1, development CV <span class="tag cv">dev CV</span></span></div>
 <div class="kpi"><b>3.8%</b><span>top-1, locked test (random 0.5%) <span class="tag ts">test</span></span></div>
+<div class="kpi"><b>520</b><span>points on Day 158, local points policy, no Krillion <span class="tag lv">live</span></span></div>
 <div class="kpi"><b class="c">585</b><span>points on Day 158, 1 Krillion, chat model <span class="tag lv">live</span></span></div>
 </div>
 
 <h3>Working conclusion</h3>
-<p>A Krillion is defined by a striking fact about the answer, the thing the curator's quip states. None of the trained features carry facts, which is why the ranker has stalled. Two pieces of work are in progress: a Wikipedia title pool to widen the candidates, and a distillation pilot in which chat-model ratings of candidates train a small local model.</p>
+<p>A Krillion is defined by a striking fact about the answer, the thing the curator's quip states. None of the trained features carry facts, which is why the ranker has stalled. A chat model does carry them: shown examples from similar past prompts, it names the Krillion first on 20% of past prompts (large model) or 7% (small model), and its ratings of a shortlist more than double the ranker's top-1. For score alone, a local points policy lands an accepted high-tier answer in most rounds. Not yet done: a local language model in place of the hosted one, and the full distillation run.</p>
 
 <h3>Approach pages</h3>
 <div class="pages">
@@ -221,9 +231,13 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <a href="#text-models"><strong>Text models</strong><span>not adopted</span></a>
 <a href="#similar"><strong>Similar prompts</strong><span>not adopted</span></a>
 <a href="#taste"><strong>Taste types</strong><span>not adopted</span></a>
-<a href="#chat"><strong>Chat curator</strong><span>in use, being distilled</span></a>
+<a href="#chat"><strong>Chat curator</strong><span>in use</span></a>
+<a href="#distill"><strong>Distillation</strong><span>pilot done</span></a>
+<a href="#generate"><strong>Candidate generation</strong><span>benchmarked</span></a>
+<a href="#points"><strong>Points policy</strong><span>adopted for score</span></a>
+<a href="#pool"><strong>Wikipedia pool</strong><span>built, not wired in</span></a>
 <a href="#live-solver"><strong>Live solver</strong><span>built, weak</span></a>
-<a href="#live-games"><strong>Live games</strong><span>2 days played</span></a>
+<a href="#live-games"><strong>Live games</strong><span>2 days, 5 runs</span></a>
 <a href="#test"><strong>Locked test</strong><span>scored once</span></a>
 </div>
 
@@ -379,7 +393,97 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <tr><td>All</td><td>60</td><td>18.3%</td><td>50.0%</td><td>13.3%</td><td>30.0%</td></tr>
 </tbody></table></div>
 <p>One hit is 3.3 points at n=30, so the small-list gap is noise; the mid-list gap is large. Of 11 chat top-1 hits and 8 ranker top-1 hits, only one is shared. Reordering the chat model's 5 guesses by the ranker's score gave 25.0% top-1 (rule chosen after seeing results). One small leak: an example Krillion in the brief was the model's correct top pick on one prompt.</p>
-<p class="verdict"><b>Verdict:</b> in use for live play; being distilled into a small local model (pilot in progress).</p>
+<p class="verdict"><b>Verdict:</b> in use for live play. See <a href="#distill">Distillation</a> for the rating pilot.</p>
+</div></section>
+
+<!-- DISTILL -->
+<section id="p-distill" data-v="distill" class="band" hidden><div class="wrap">
+<h2>Distillation pilot</h2>
+<p>A chat model rated the ranker's top 60 answers for 160 development prompts, blind: alphabetical order, no tiers. Putting its ratings first more than doubles the ranker's top-1. The ratings are meant as training labels for a small local model; that training has not been run.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Order <span class="tag cv">dev, n=160</span></th><th>Top-1</th><th>Top-5</th><th>Top-10</th><th>MRR</th></tr></thead>
+<tbody>
+<tr><td>Ranker</td><td>8.1%</td><td>21.9%</td><td>31.2%</td><td>0.161</td></tr>
+<tr class="hi"><td>Chat ratings first</td><td>18.8%</td><td>50.0%</td><td>59.4%</td><td>0.318</td></tr>
+<tr><td>Blend, weight picked on held-out folds</td><td>17.5%</td><td>51.2%</td><td>59.4%</td><td>0.313</td></tr>
+</tbody></table></div>
+<p>The Krillion was inside the 60-answer shortlist for 67.5% of prompts. Blend against ranker: top-1 +9.4 points (interval +3.1 to +15.6), MRR +0.15. By list size, chat ratings reach 29.2% top-1 under 100 answers, 18.8% for 100-999 and 3.1% for 1,000+, against 25.0%, 1.2% and 0.0% for the ranker.</p>
+<p class="verdict"><b>Verdict:</b> pilot done and positive. Not yet done: rating the remaining 1,114 development prompts and training the small model.</p>
+</div></section>
+
+<!-- GENERATE -->
+<section id="p-generate" data-v="generate" class="band" hidden><div class="wrap">
+<h2>Candidate generation</h2>
+<p>A chat model wrote up to 60 candidates per prompt from the prompt text alone, best first, for 100 development prompts. Showing it Krillions and deep cuts from the four most similar past prompts is what makes the list usable; model size mostly decides how often the Krillion comes first.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Generator <span class="tag cv">dev, n=100</span></th><th>Accepted</th><th>Krillion in list</th><th>Krillion first</th><th>Points, 1 try</th><th>Points, 6 tries</th></tr></thead>
+<tbody>
+<tr class="hi"><td>Large model, with examples</td><td>72%</td><td>65%</td><td>20%</td><td>63.9</td><td>77.5</td></tr>
+<tr><td>Small model, with examples</td><td>69%</td><td>40%</td><td>7%</td><td>56.2</td><td>65.5</td></tr>
+<tr><td>Small model, no examples</td><td>77%</td><td>31%</td><td>0%</td><td>17.1</td><td>18.4</td></tr>
+</tbody></table></div>
+<div class="bars" aria-label="Points per round at 6 tries">
+<div class="bar"><span>Old solver order</span><i style="width:29.5%"></i><em>22.9</em></div>
+<div class="bar"><span>Points policy</span><i style="width:50.6%"></i><em>39.2</em></div>
+<div class="bar"><span>Small model + examples</span><i style="width:84.5%"></i><em>65.5</em></div>
+<div class="bar"><span>Large model + examples</span><i class="c" style="width:100%"></i><em>77.5</em></div>
+</div>
+<p class="note">Points per round with 6 tries (maximum 100). The two history-only bars come from 300 other development prompts, so the comparison is rough.</p>
+<h3>Re-ordering the candidates with the tier model</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Candidates from</th><th>Generator order, 6 tries</th><th>Blend with tier model</th></tr></thead>
+<tbody>
+<tr><td>Small model, no examples</td><td>18.4</td><td>66.3</td></tr>
+<tr><td>Small model, with examples</td><td>65.5</td><td>72.0 (+6.5, give or take 6.4)</td></tr>
+<tr><td>Large model, with examples</td><td>77.5</td><td>74.8 (Krillion rate 21% to 5%)</td></tr>
+</tbody></table></div>
+<p>Caveats: the no-examples arm was written by one agent for all 100 prompts, the others by one agent per 20. A chat model may have seen these past games, so fresh days are the clean test. "Small" is a small hosted model standing in for size; no local language model has been tested.</p>
+<p class="verdict"><b>Verdict:</b> best candidate source measured. Leave the large model's order alone; re-order a weak generator with the tier model.</p>
+</div></section>
+
+<!-- POINTS -->
+<section id="p-points" data-v="points" class="band" hidden><div class="wrap">
+<h2>Points policy</h2>
+<p>Instead of chasing the Krillion, a tier model predicts each candidate's chance of being rejected, common, rare, deep cut or Krillion, and a planner orders six guesses for expected points, using the fact that a rejected guess costs nothing. It runs locally with no language model.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Policy <span class="tag cv">300 dev prompts</span></th><th>1 try</th><th>3 tries</th><th>6 tries</th><th>Nothing accepted</th><th>Krillion</th></tr></thead>
+<tbody>
+<tr><td>Old solver order (Krillion ranker)</td><td>8.5</td><td>18.1</td><td>22.9</td><td>68%</td><td>1.0%</td></tr>
+<tr><td>Points policy</td><td>15.4</td><td>27.8</td><td>36.0</td><td>47%</td><td>2.3%</td></tr>
+<tr class="hi"><td>Points policy v2: rules + safe last try</td><td>18.3</td><td>29.6</td><td>39.2</td><td>38%</td><td>3.3%</td></tr>
+</tbody></table></div>
+<p class="note">Points per round. v2 against v1 at 6 tries: +3.2, give or take 1.9; mildly optimistic because the combination was chosen on these prompts.</p>
+<h3>What helped and what did not</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Change</th><th>Effect at 6 tries</th><th>Kept</th></tr></thead>
+<tbody>
+<tr><td>Prompt rules checked in code ("starts with a vowel")</td><td>+1.2 overall; 56 to 77 on the 6.6% of prompts with a rule</td><td>Yes</td></tr>
+<tr><td>Safe last try: most acceptable candidate as guess six</td><td>+2.3</td><td>Yes</td></tr>
+<tr><td>Score shifting: compressed values, Krillion equal to deep cut</td><td>-0.3 to -0.2</td><td>No</td></tr>
+<tr><td>Training directly on one score value</td><td>-4.0 to -1.7</td><td>No</td></tr>
+<tr><td>Merging tiers, reweighting, calibration</td><td>-0.6 to +1.4, within noise</td><td>No</td></tr>
+<tr><td>Spreading guesses, on-topic estimate</td><td>-0.7 to +1.1, within noise</td><td>No</td></tr>
+</tbody></table></div>
+<p>On fresh days: 355 on Day 157 (simulated, below the old solver's 410) and 520 on Day 158 (real, better than 98% of players).</p>
+<p class="verdict"><b>Verdict:</b> adopted for score. It does not find Krillions; its weak point is off-topic candidates from history.</p>
+</div></section>
+
+<!-- POOL -->
+<section id="p-pool" data-v="pool" class="band" hidden><div class="wrap">
+<h2>Wikipedia title pool</h2>
+<p>To get past the limit of past answers, 6.3 million Wikipedia titles were added as possible candidates. Most Krillions are in there, but picking them out by similarity to the prompt does not work.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Measure <span class="tag cv">dev</span></th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Titles in the pool (10+ monthly views)</td><td>6,309,271</td></tr>
+<tr><td>Development Krillions present in the pool</td><td>80.8%</td></tr>
+<tr><td>Krillions never seen in another prompt, present</td><td>57.8% (277 of 479)</td></tr>
+<tr><td>Krillion among the 500 nearest titles</td><td>3.5%</td></tr>
+<tr><td>Among the 2,000 nearest</td><td>7.2%</td></tr>
+<tr><td>Among the 10,000 nearest</td><td>13.8%</td></tr>
+</tbody></table></div>
+<p>Search takes about 6 seconds per prompt on the processor. The pool is more useful as a check that a generated candidate is a real thing than as a source of candidates.</p>
+<p class="verdict"><b>Verdict:</b> built, not wired into the solver. Needs a better selector than prompt similarity.</p>
 </div></section>
 
 <!-- LIVE SOLVER -->
@@ -394,22 +498,25 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <tr class="hi"><td>10,000 (default)</td><td>45%</td><td>0%</td><td>4%</td><td>5.3</td></tr>
 </tbody></table></div>
 <p class="note">Top-1 and top-10 are optimistic here: the saved ranker saw these prompts' labels. Pool recall and the acceptance model (AUC 0.86-0.88) are honest. Across all settings tried, top-1 is 0-2%.</p>
-<p><b>The ceiling is history:</b> 29.4% of Krillions never appear in any other prompt, so about 75% is the most any history-based pool can reach. A Wikipedia title pool is being added to widen it (in progress). Spelling constraints such as "starts with a vowel" are not checked yet.</p>
-<p class="verdict"><b>Verdict:</b> built and working, but weak. In progress: Wikipedia title pool.</p>
+<p><b>The ceiling is history:</b> 29.4% of Krillions never appear in any other prompt, so about 75% is the most any history-based pool can reach. A <a href="#pool">Wikipedia title pool</a> was built to widen it but is not wired in. Spelling constraints such as "starts with a vowel" are now checked by the <a href="#points">points policy</a>.</p>
+<p class="verdict"><b>Verdict:</b> built and working, but weak for Krillions. Its candidates feed the points policy.</p>
 </div></section>
 
 <!-- LIVE GAMES -->
 <section id="p-live-games" data-v="live-games" class="band" hidden><div class="wrap">
 <h2>Live games</h2>
-<p>Two real games, guesses made from the prompt text only. These are single days, so they show what is possible, not a rate.</p>
+<p>Two fresh days, guesses made from the prompt text only. These are single days, so they show what is possible, not a rate. Day 158 was also replayed in a signed-out browser, up to six tries per round.</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>Day <span class="tag lv">live</span></th><th>Who guessed</th><th>Result</th><th>Points</th><th>Better than</th></tr></thead>
 <tbody>
 <tr><td>157, 19 Dec (archive)</td><td>Chat model</td><td>7 of 7 accepted as rare, 0 Krillions</td><td>420</td><td>95% of players</td></tr>
 <tr class="hi"><td>158, 20 Dec (daily)</td><td>Chat model, re-briefed with day 157's Krillions</td><td>1 Krillion, 5 deep cuts, 1 rare</td><td>585</td><td>99.7% of players</td></tr>
+<tr><td>158, signed-out replay</td><td>Old trained solver</td><td>2 deep cuts, 2 rares, 3 rounds with nothing accepted</td><td>290</td><td>39% of players</td></tr>
+<tr><td>158, signed-out replay</td><td>Points policy</td><td>4 deep cuts, 3 rares</td><td>520</td><td>98% of players</td></tr>
+<tr><td>158, signed-out replay</td><td>Points policy v2</td><td>4 deep cuts, 3 rares, fewer tries</td><td>520</td><td>98% of players</td></tr>
 </tbody></table></div>
-<p>The Day 158 Krillion was Ubykh, for "a spoken language starting with a vowel". On Day 157 the trained solver's guesses were mostly not accepted by the game.</p>
-<p class="verdict"><b>Verdict:</b> the chat-model route is the one scoring today; the trained route has not yet hit a live Krillion.</p>
+<p>The Day 158 Krillion was Ubykh, for "a spoken language starting with a vowel". Day 157 simulated from its answer list at six tries: old solver 410, points policy 355, chat model 420.</p>
+<p class="verdict"><b>Verdict:</b> the chat model is the only route with a live Krillion; the local points policy now scores close to it.</p>
 </div></section>
 
 <!-- TEST -->

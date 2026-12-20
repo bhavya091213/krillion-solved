@@ -94,3 +94,9 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   candidates from prompt text. With examples from similar past prompts, large model 77.5 points
   per round at 6 tries and Krillion first 20%; small model 65.5 and 7%; small without examples
   18.4 and 0%.
+- Points policy v2 (`--policy points2`, [score-policy](experiments/score-policy.md)): prompt rules
+  checked in code plus a safe last try. 300 dev prompts, 6 tries: 39.2 points per round vs 36.0
+  (+3.2 +/- 1.9); nothing accepted 38% vs 47%. Target shaping, class merging, reweighting and
+  calibration: no gain. Day 158 signed-out replay: 520 again (4 deep cuts, 3 rares, 11 submissions
+  against 15 for v1). Re-ranking chat candidates with the tier model helps a weak generator
+  (18 -> 66) and hurts the large model's own order (77.5 -> 74.8, Krillion rate 21% -> 5%).

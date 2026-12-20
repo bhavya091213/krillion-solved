@@ -18,6 +18,7 @@ The common group's value is the dataset mix of its three tiers (COMMON_MIX).
 
 Live use:  python scripts/live/solve.py --prompts <file> --policy points   (see solve.py)
 Fresh day: python scripts/live/score_policy.py --day 157   (scores against a reveal, if present)
+           add --policy points2 for the points2 policy (points2_policy.py; files day-N.points2.*)
 """
 
 from __future__ import annotations
@@ -161,10 +162,16 @@ def main() -> int:
     ap.add_argument("--no-ranker", action="store_true")
     ap.add_argument("--utility", default="points", choices=sorted(UTILITIES))
     ap.add_argument("--tries", type=int, default=6)
+    ap.add_argument("--policy", default="points", choices=["points", "points2"])
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     from solver import Solver
-    pol = PointsPolicy(Solver(), args.kind, not args.no_ranker)
+    if args.policy == "points2":
+        from points2_policy import Points2Policy
+        pol = Points2Policy(Solver(use_lm=False))
+    else:
+        pol = PointsPolicy(Solver(), args.kind, not args.no_ranker)
+    tag = args.policy
     for day in args.day:
         base = K.ROOT / "data" / "fresh" / f"day-{day}"
         prompts = json.loads((base / f"day-{day}.json").read_text(encoding="utf-8"))
@@ -179,15 +186,18 @@ def main() -> int:
             print(f"[{rnd}] {p['text']}  E[points] {r['expected']:.1f}  ({r['seconds']:.1f}s)")
             for j in r["order"][:args.tries]:
                 print(f"   {r['answers'][j]}  P(acc) {r['P'][j, 1:].sum():.2f}  P(K) {r['P'][j, 4]:.3f}")
-        (base / f"day-{day}.points.guesses.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
-        (base / f"day-{day}.points.scores.json").write_text(json.dumps(detail, indent=1, ensure_ascii=False), encoding="utf-8")
+        (base / f"day-{day}.{tag}.guesses.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+        (base / f"day-{day}.{tag}.scores.json").write_text(json.dumps(detail, indent=1, ensure_ascii=False), encoding="utf-8")
         if (base / f"day-{day}.reveal.json").exists():
-            arms = {"points": out}
-            for name, f in (("solver", f"day-{day}.guesses.json"), ("chat", f"day-{day}.chat.json")):
+            arms = {tag: out}
+            for name, f in (("points", f"day-{day}.points.guesses.json"), ("solver", f"day-{day}.guesses.json"),
+                            ("chat", f"day-{day}.chat.json")):
+                if name in arms:
+                    continue
                 if (base / f).exists():
                     arms[name] = json.loads((base / f).read_text(encoding="utf-8"))
             rows = score_day(day, arms)
-            (base / f"day-{day}.points.sim.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+            (base / f"day-{day}.{tag}.sim.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
             for arm in arms:
                 per = {t: [r[arm][t][0] for r in rows] for t in (1, 3, 6)}
                 print(f"day {day} {arm:7s} " + "  ".join(f"{t} tries: {np.mean(v):5.1f}/round ({sum(v)}/dive)"

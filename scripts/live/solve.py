@@ -12,6 +12,8 @@ candidates that were a Krillion in a similar past dev prompt; off by default), -
 --policy points: maximise expected game points instead (score_policy.py): the first `--tries` guesses
 are the expected-points-optimal sequence under `--utility` (points / kheavy / deep), then the next best
 by expected value. Default --policy krillion is unchanged.
+--policy points2: the points policy plus prompt rules checked in code and a safe last try
+(points2_policy.py); writes <name>.points2.guesses.json.
 Nothing here contacts a website.
 """
 
@@ -36,7 +38,7 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
-    ap.add_argument("--policy", default="krillion", choices=["krillion", "points"])
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2"])
     ap.add_argument("--utility", default="points", help="points policy: points / kheavy / deep")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
@@ -51,7 +53,7 @@ def main() -> int:
     out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
     solver = Solver(use_lm=not args.no_lm)
     pack = solver.pack
-    if args.policy == "points":
+    if args.policy in ("points", "points2"):
         return solve_points(args, prompts, solver, out)
     guesses, details = {}, []
     for i, p in enumerate(prompts):
@@ -78,16 +80,20 @@ def main() -> int:
 
 
 def solve_points(args, prompts, solver, out) -> int:
-    from score_policy import PointsPolicy
     if args.out is None:  # never overwrite the Krillion policy's guesses file
-        out = args.prompts.with_name(args.prompts.stem + ".points.guesses.json")
-    pol = PointsPolicy(solver, args.kind, use_ranker=not args.no_lm)
+        out = args.prompts.with_name(args.prompts.stem + f".{args.policy}.guesses.json")
+    if args.policy == "points2":
+        from points2_policy import Points2Policy
+        pol = Points2Policy(solver)
+    else:
+        from score_policy import PointsPolicy
+        pol = PointsPolicy(solver, args.kind, use_ranker=not args.no_lm)
     guesses, details = {}, []
     for i, p in enumerate(prompts):
         rnd = p.get("round") or f"p{i + 1}"
         r = pol.guesses(p["text"], args.utility, args.tries, args.top)
         guesses[rnd] = [r["answers"][j] for j in r["order"]]
-        details.append(dict(round=rnd, text=p["text"], policy="points", utility=args.utility, tries=args.tries,
+        details.append(dict(round=rnd, text=p["text"], policy=args.policy, utility=args.utility, tries=args.tries,
                             expected_points=round(r["expected"], 2), n_candidates=len(r["answers"]),
                             guesses=[dict(rank=k + 1, answer=r["answers"][j],
                                           p_accept=round(float(r["P"][j, 1:].sum()), 4),

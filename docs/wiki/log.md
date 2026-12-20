@@ -108,3 +108,7 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   39.5% of candidates accepted, Krillion first 0%; about 98 tokens/s, 4-10 s per prompt. Not yet
   run: 4B with examples (20 of 100 done), Gemma 3 12B (downloaded) in all three arms. Resume with
   `scripts/experiments/generate/run_local.py` (skips finished shards).
+- Local models, complete ([generate](experiments/generate.md)): Gemma 3 12B Q4 with metaprompt +
+  examples 46.7 points per round at 6 tries, 44% accepted, Krillion first 2%, 8.8 s per prompt,
+  8.3 GB VRAM; Gemma 3 4B 37.5, 41%, 1%, 5.2 s. Hosted small model on the same prompts: 69.6, 80%,
+  7%. Main gap: invalid or invented answers.

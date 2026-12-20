@@ -56,3 +56,45 @@ of the repository because it quotes many answers). Small model, same 100 prompts
 The metaprompt alone matches retrieved examples; both together are +4 points (within noise). It
 does not close the Krillion gap to the large model (20% first). Metaprompt arms were told not to
 pad, so lists are shorter (about 40 against 52).
+
+## Local models
+
+Same 100 prompts, same scorer, generated on the local machine (RX 6900 XT 16 GB, Vulkan).
+
+- Runtime: llama.cpp `llama-server` build b13549 (commit 3b72f5d93), official Windows Vulkan
+  release `llama-b13549-bin-win-vulkan-x64.zip`. Settings: `-ngl 99` (all layers on GPU, 49/49 for
+  12B, 35/35 for 4B), `-c 8192`, one slot, prompt cache on; temperature 0.3, max 700 output tokens.
+- Models (both 4-bit Q4_K_M from Hugging Face `bartowski`):
+  `google_gemma-3-12b-it-Q4_K_M.gguf` (7,300,575,264 bytes, repo `bartowski/google_gemma-3-12b-it-GGUF`)
+  and `google_gemma-3-4b-it-Q4_K_M.gguf` (2,489,758,112 bytes, repo `bartowski/google_gemma-3-4b-it-GGUF`).
+- Script: `scripts/experiments/generate/run_local.py`. Gemma has no system role, so the metaprompt
+  goes first in the single user turn (the shared prefix is reused from the prompt cache). "ex" adds
+  the four similar past prompts as one line each; "plain" is a two-sentence instruction only.
+
+| Arm | Cands | Accepted | Krillion in list | in first 10 | first | pts 1 | pts 3 | pts 6 | s/prompt | gen tok/s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Large (hosted), examples | 60 | 71.5% | 65% | 52% | 20% | 63.9 | 76.8 | 77.5 | | |
+| Small (hosted), metaprompt + examples | 37 | 79.6% | 29% | 24% | 7% | 54.5 | 68.2 | 69.6 | | |
+| Small (hosted), metaprompt | 41 | 77.2% | 30% | 23% | 6% | 53.4 | 65.3 | 65.5 | | |
+| Small (hosted), examples | 52 | 69.4% | 40% | 22% | 7% | 56.2 | 62.2 | 65.5 | | |
+| Gemma 3 12B, metaprompt + examples | 58 | 44.1% | 18% | 7% | 2% | 29.1 | 43.4 | 46.7 | 8.8 | 43 |
+| Gemma 3 12B, metaprompt | 56 | 42.2% | 18% | 6% | 0% | 27.6 | 40.2 | 43.4 | 8.4 | 44 |
+| Gemma 3 12B, plain | 58 | 45.5% | 19% | 7% | 0% | 29.2 | 34.1 | 35.5 | 6.7 | 46 |
+| Gemma 3 4B, metaprompt + examples | 45 | 41.0% | 9% | 4% | 1% | 26.9 | 35.5 | 37.5 | 5.2 | 100 |
+| Gemma 3 4B, metaprompt | 41 | 39.5% | 13% | 2% | 0% | 23.3 | 32.3 | 36.1 | 4.6 | 100 |
+
+VRAM in use by the server process: about 8.3 GB (12B), 3.0 GB (4B). 6% of 12B replies and 24-35% of
+4B replies hit the 700-token cap (the 4B model often loops, repeating its list).
+
+Reading:
+
+- Local Gemma models are far behind the hosted small model: about 42-45% of candidates accepted
+  against 77-80%, and 30-47 points at 6 tries against 66-70. Most of the gap is invalid or
+  invented answers; e.g. for a Spielberg prompt the 12B model gave "Quay" (not a film) next to
+  correct ones, while for a pricey-food prompt it led with Saffron and Kopi Luwak (both accepted).
+- Krillions are almost absent (0-2% first guess); the 12B model finds a Krillion anywhere in its
+  list on 18-19% of prompts.
+- The metaprompt helps the 12B model on points at 3 and 6 tries (+6 to +11 over plain), but not on
+  acceptance; examples add little (within noise).
+- 4B is about twice as fast (5 s per prompt) but worse again; 12B is the smallest size worth
+  considering, and even it is not good enough on its own to replace the hosted model.

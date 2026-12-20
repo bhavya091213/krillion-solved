@@ -1,3 +1,10 @@
 playwright>=1.49
 numpy>=2
 wordfreq>=3.1
+lightgbm>=4
+scikit-learn>=1.5
+onnxruntime-directml>=1.20
+huggingface_hub
+tokenizers<1
+transformers>=4.44,<5
+torch-directml

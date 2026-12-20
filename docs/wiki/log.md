@@ -1,0 +1,21 @@
+# Log
+
+Newest at the bottom. Scores are development prompts, 5-fold cross-validated, unless stated.
+
+## 2026-12-19
+
+- Scraped all 156 archive days and 76 unlimited games (1,624 prompts, 4.35M answers).
+- Built dataset and frozen split: 1,274 development prompts in 5 folds, 312 locked test prompts.
+- Baselines: random 1.1% top-1; least familiar 5.5%; learned familiarity tables 5.4%.
+
+## 2026-12-20
+
+- Embedded 3.37M distinct answers with bge-small-en-v1.5 on the GPU (DirectML).
+- Tree ranker on familiarity + embedding features: 5.2% top-1. No gain over the baseline.
+- Matched answers to English Wikipedia page views (November 2026 dump); 42.7% of answers matched.
+- Tree ranker + page views: 6.1% top-1, 28.4% top-10, recall@50 58.7%, MRR 0.135. Now the base.
+- Tier profile (Sonnet agent): Krillions look like "rare" answers by Wikipedia presence and views.
+- Elimination analysis (Opus agent): no gain over a ranker; see findings.
+- Cross-encoder (MiniLM, Krillion labels only) fine-tuning on the GPU, shortlist of 100.
+- Built `scripts/harness.py` and launched parallel experiments: charm features, language-model
+  surprise, Wikipedia depth, tree tuning, satisfaction cross-encoder.

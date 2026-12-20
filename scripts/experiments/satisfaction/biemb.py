@@ -195,6 +195,7 @@ def main():
     ap.add_argument("--folds", type=int, nargs="*")
     ap.add_argument("--test", action="store_true", help="also fit on all dev and score test rows")
     ap.add_argument("--feats", action="store_true", help="append the 25 label-free base features")
+    ap.add_argument("--only-rest", action="store_true", help="with --test: skip folds, reuse saved dev scores")
     args = ap.parse_args()
     global USE_FEATS
     USE_FEATS = args.feats
@@ -210,7 +211,10 @@ def main():
     out_q = np.full(N_ROWS, np.nan, dtype=np.float32)
     d_in = 384 * 4 + 2 + (FEATS.shape[1] if USE_FEATS else 0)
     t0 = time.monotonic()
-    for fi in (args.folds if args.folds else range(len(folds))):
+    if args.only_rest:  # keep existing out-of-fold dev scores, (re)score non-dev prompts only
+        out_k = np.load(OUT / f"bi_{args.name}_k.npy")
+        out_q = np.load(OUT / f"bi_{args.name}_q.npy")
+    for fi in ([] if args.only_rest else args.folds if args.folds else range(len(folds))):
         train_ids = [p for j, f in enumerate(folds) if j != fi for p in f]
         nets = []
         for sd in range(args.seeds):
@@ -226,7 +230,8 @@ def main():
         for sd in range(args.seeds):
             data = prepare(dev, ranges, pos_of, g, tiers, tree, cents, args, 100 + sd)
             nets.append(train(data, d_in, args, 100 + sd))
-        score_prompts(nets, test, ranges, pos_of, cents, out_k, out_q)
+        rest = [p for p in order if p not in set(dev)]  # test + prompts outside the split
+        score_prompts(nets, rest, ranges, pos_of, cents, out_k, out_q)
         print(f"  test scored, {time.monotonic() - t0:.0f}s", flush=True)
     np.save(OUT / f"bi_{args.name}_k.npy", out_k)
     np.save(OUT / f"bi_{args.name}_q.npy", out_q)

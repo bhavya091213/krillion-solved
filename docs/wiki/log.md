@@ -32,3 +32,31 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   predictions, seed ensemble: MRR 0.152, recall@50 61.8%. Graded labels hurt.
 - Launched `combine` (Opus) to join the tuned setup with the surprise and charm features;
   `satisfaction` (Opus, GPU) still training text models on Krillion + quip labels.
+- `satisfaction` (Opus) done: text models learn the curator's taste only weakly. Alone they reach
+  MRR 0.10-0.12 (below the tree at 0.135). Quip and tier labels add nothing over Krillion-only
+  training. A three-way blend (tree + bi-encoder MLP + cross-encoder) reaches MRR 0.148
+  (+0.013, bootstrap CI +0.001 to +0.024, weights picked on dev). The bi-encoder block covers
+  every row; the cross-encoder has no test scores yet (its shortlist needs tree scores).
+- `combine` (Opus) done: tuned binary setup + 25 wikidepth columns, 5 seeds x 2 aux builds:
+  top-1 7.4%, top-10 33.3%, recall@50 62.3%, MRR 0.158. Under the binary setup the surprise and
+  charm blocks do not help (surprise's lift columns were not nested; rebuilt nested they hurt).
+  Wikidepth, noise under lambdarank, is worth +0.008 MRR here (10 of 10 paired runs).
+  `final.py --fit-all` writes scores for every row. Launched `stack-sat` (Opus) to test blending
+  the satisfaction scores on top with nested weight selection.
+- `stack-sat` (Opus) done: neither satisfaction model helps on top of combine. With weights picked
+  on held-out folds the bi-encoder blend is MRR 0.1568 and the three-way blend 0.1566 against
+  0.1576 for combine alone; every fold picks weight 0 for the cross-encoder. Not included.
+  Retraining the cross-encoder on combine's shortlist is not worth it (old shortlist already
+  covers 90% of the reachable Krillions).
+- Launched `lm-surprise` (Opus, GPU): distilgpt2 conditional log-probability as a feature block.
+- `lm-surprise` done: every row scored in 31 minutes on the GPU (about 3,300 pairs/s). Under the
+  base harness: +lm MRR 0.143 (top-1 7.0); with the surprise block 0.143 (overlaps, no gain).
+  Launched one more ablation of the LM block under the combine setup, and a leak audit
+  (python-reviewer, Opus) of the final pipeline before the single test evaluation.
+- LM block under the combine setup: 4 columns (total and per-token conditional log-prob and their
+  within-prompt percentiles) give +0.004 MRR, positive in 10 of 10 paired runs, recall@50 +1.6
+  (interval excludes 0); MRR interval across prompts includes 0. Included in the final model.
+- Leak audit (python-reviewer, Opus): no leakage, safe to score. Aux cache moved to backups and
+  everything refit from scratch: CV top-1 7.8%, top-10 32.6%, recall@50 63.9%, MRR 0.161.
+- **Locked test set scored once** (`scripts/score_test.py`, 312 prompts): top-1 3.8%, top-10
+  17.9%, recall@50 38.1%, MRR 0.087; random pick 0.5%. See the index for the breakdown.

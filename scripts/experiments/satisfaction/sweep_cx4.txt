@@ -1,0 +1,1 @@
+cx_best cross.py --name best --lr 1.2e-4 --grade-w 0.3 --hard 40 --rare 20 --random 12 --epochs 3 --seeds 5 6

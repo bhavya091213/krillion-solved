@@ -1,0 +1,4 @@
+cx_p_lr2 cross.py --name p_lr2 --lr 2e-4 --grade-w 0.3 --hard 40 --rare 20 --random 12 --epochs 3 --folds 0
+cx_p_ep5 cross.py --name p_ep5 --lr 1.2e-4 --grade-w 0.3 --hard 40 --rare 20 --random 12 --epochs 5 --folds 0
+cx_p_k cross.py --name p_k --lr 1.2e-4 --grade-w 0 --hard 40 --rare 20 --random 12 --epochs 3 --folds 0
+cx_p_big cross.py --name p_big --lr 1.2e-4 --grade-w 0.3 --hard 60 --rare 30 --random 30 --epochs 3 --folds 0

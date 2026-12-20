@@ -1,0 +1,2 @@
+bi_f2 biemb.py --name f2 --folds 0 1 --epochs 2 --feats --random 200
+bi_f4 biemb.py --name f4 --folds 0 1 --epochs 4 --feats --random 200 --dropout 0.3

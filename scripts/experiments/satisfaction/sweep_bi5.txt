@@ -1,0 +1,1 @@
+bi_fullF biemb.py --name fullF --epochs 2 --feats --random 200 --seeds 3 --test

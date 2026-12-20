@@ -27,6 +27,21 @@ What the data says about the Krillion. Every number is from development prompts 
   Krillions removes only about 40% of answers (see `scripts/analysis/elim_*.py`).
 - Predicting the lower tiers and filtering on them: no better than the Krillion-only model.
 
+- More Wikipedia detail (better matching, language editions, mobile share): the Krillion is
+  indistinguishable from "rare" answers on all of it.
+- Name "charm" measured directly (odd word combinations, distance between the words, alliteration,
+  name structure): equal to random columns.
+- A cross-encoder trained on the ~1,600 Krillion picks alone: overfits, no gain.
+- Graded labels that give "rare" answers partial credit: clearly worse.
+
+## What has worked (small, real gains)
+
+- Surprise: being less typical of the set than its well-viewed "obvious" answers. Strongest in
+  sets of 100-999 answers; in sets under 100 surprise alone does most of the work.
+- Published word ratings (humour, concreteness, valence/arousal/dominance), all together.
+- A more regularised learner: small trees, balanced binary loss, seed averaging.
+- Sets of 1,000+ answers remain essentially unsolved by every signal.
+
 ## Working hypothesis
 
 Satisfaction = many people would recognise it, few would think of it, and the name has charm.

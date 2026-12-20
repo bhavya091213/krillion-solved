@@ -1,0 +1,2 @@
+cx_p_bge cross.py --name p_bge --model BAAI/bge-small-en-v1.5 --lr 1e-4 --grade-w 0.3 --hard 40 --rare 10 --random 12 --epochs 3 --folds 0
+cx_p_lr cross.py --name p_lr --lr 1.2e-4 --grade-w 0.3 --hard 40 --rare 20 --random 12 --epochs 3 --folds 0

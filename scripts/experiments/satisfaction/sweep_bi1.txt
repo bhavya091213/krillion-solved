@@ -1,0 +1,7 @@
+biA biemb.py --name A --folds 0 --epochs 8
+biB biemb.py --name B --folds 0 --epochs 8 --grade-w 0 --tier-w 0
+biC biemb.py --name C --folds 0 --epochs 8 --grade-w 1.0
+biD biemb.py --name D --folds 0 --epochs 8 --random 300
+biE biemb.py --name E --folds 0 --epochs 8 --hard 0 --rare 0 --random 160
+biF biemb.py --name F --folds 0 --epochs 12 --hidden 1024 --dropout 0.3
+biG biemb.py --name G --folds 0 --epochs 8 --tier-w 0.5

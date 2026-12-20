@@ -1,0 +1,7 @@
+bi_e1 biemb.py --name e1 --folds 0 1 --epochs 1
+bi_e2 biemb.py --name e2 --folds 0 1 --epochs 2
+bi_e3 biemb.py --name e3 --folds 0 1 --epochs 3
+bi_e2K biemb.py --name e2K --folds 0 1 --epochs 2 --grade-w 0 --tier-w 0
+bi_e2C biemb.py --name e2C --folds 0 1 --epochs 2 --grade-w 1.0 --tier-w 0.3
+bi_e2R biemb.py --name e2R --folds 0 1 --epochs 2 --random 300
+bi_e4L biemb.py --name e4L --folds 0 1 --epochs 4 --lr 3e-4 --dropout 0.4

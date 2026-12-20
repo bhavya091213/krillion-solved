@@ -1,0 +1,2 @@
+bi_fullA biemb.py --name fullA --epochs 1 --seeds 3 --test
+bi_fullK biemb.py --name fullK --epochs 2 --grade-w 0 --tier-w 0 --seeds 3 --test

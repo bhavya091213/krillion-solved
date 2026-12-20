@@ -19,3 +19,16 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
 - Cross-encoder (MiniLM, Krillion labels only) fine-tuning on the GPU, shortlist of 100.
 - Built `scripts/harness.py` and launched parallel experiments: charm features, language-model
   surprise, Wikipedia depth, tree tuning, satisfaction cross-encoder.
+- First cross-encoder (Krillion labels only): 4.0% top-1 alone on the top-100 shortlist; best blend
+  with the tree MRR 0.138. Training loss fell (3.7 -> 3.3) but did not generalise.
+- `surprise` (Opus): cheap surprise features + out-of-fold lift table: MRR 0.147, top-1 7.4%.
+  Recognition and surprise both matter but add rather than multiply. Language-model likelihood not
+  yet run (CPU too slow at 33 pairs/s; queued for the GPU).
+- `wikidepth` (Opus): better matching, other-language editions, mobile share: MRR 0.139, noise.
+  On every Wikipedia signal the Krillion looks like a "rare" answer.
+- `charm` (Opus): incongruity, word distance and name shape equal random columns. Word ratings
+  (humour, concreteness, emotion) give a small repeatable gain: MRR 0.142.
+- `treetune` (Opus): binary logloss with balanced per-prompt weights, small trees, stacked auxiliary
+  predictions, seed ensemble: MRR 0.152, recall@50 61.8%. Graded labels hurt.
+- Launched `combine` (Opus) to join the tuned setup with the surprise and charm features;
+  `satisfaction` (Opus, GPU) still training text models on Krillion + quip labels.

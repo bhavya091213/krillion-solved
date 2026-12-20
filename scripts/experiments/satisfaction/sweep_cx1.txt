@@ -1,0 +1,1 @@
+cx_g1 cross.py --name g1 --grade-w 0.3 --hard 40 --rare 10 --random 12 --epochs 3 --lr 6e-5

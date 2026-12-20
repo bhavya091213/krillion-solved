@@ -9,6 +9,9 @@ Output:
   the 3 most similar past prompts and timings.
 Options: --cap (candidates kept, default 10000), --k (neighbour prompts, 40), --prior W (boost
 candidates that were a Krillion in a similar past dev prompt; off by default), --no-lm.
+--policy points: maximise expected game points instead (score_policy.py): the first `--tries` guesses
+are the expected-points-optimal sequence under `--utility` (points / kheavy / deep), then the next best
+by expected value. Default --policy krillion is unchanged.
 Nothing here contacts a website.
 """
 
@@ -33,6 +36,10 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points"])
+    ap.add_argument("--utility", default="points", help="points policy: points / kheavy / deep")
+    ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
+    ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
@@ -44,6 +51,8 @@ def main() -> int:
     out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
     solver = Solver(use_lm=not args.no_lm)
     pack = solver.pack
+    if args.policy == "points":
+        return solve_points(args, prompts, solver, out)
     guesses, details = {}, []
     for i, p in enumerate(prompts):
         rnd = p.get("round") or f"p{i + 1}"
@@ -59,6 +68,36 @@ def main() -> int:
         print(f"   nearest past prompt: {similar[0][0]} (cos {similar[0][1]})")
         for j, (a, s) in enumerate(top):
             print(f"   {j + 1:2d}. {a}   ({s:+.3f})")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(guesses, indent=1, ensure_ascii=False), encoding="utf-8")
+    side = out.with_name(out.name.replace(".guesses.json", "") + ".scores.json") if out.name.endswith(".guesses.json") \
+        else out.with_suffix(".scores.json")
+    side.write_text(json.dumps(details, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"\nwrote {out} and {side}")
+    return 0
+
+
+def solve_points(args, prompts, solver, out) -> int:
+    from score_policy import PointsPolicy
+    if args.out is None:  # never overwrite the Krillion policy's guesses file
+        out = args.prompts.with_name(args.prompts.stem + ".points.guesses.json")
+    pol = PointsPolicy(solver, args.kind, use_ranker=not args.no_lm)
+    guesses, details = {}, []
+    for i, p in enumerate(prompts):
+        rnd = p.get("round") or f"p{i + 1}"
+        r = pol.guesses(p["text"], args.utility, args.tries, args.top)
+        guesses[rnd] = [r["answers"][j] for j in r["order"]]
+        details.append(dict(round=rnd, text=p["text"], policy="points", utility=args.utility, tries=args.tries,
+                            expected_points=round(r["expected"], 2), n_candidates=len(r["answers"]),
+                            guesses=[dict(rank=k + 1, answer=r["answers"][j],
+                                          p_accept=round(float(r["P"][j, 1:].sum()), 4),
+                                          p_tiers=[round(float(x), 4) for x in r["P"][j]])
+                                     for k, j in enumerate(r["order"])],
+                            seconds=round(r["seconds"], 2)))
+        print(f"\n[{rnd}] {p['text']}  ({len(r['answers'])} candidates, E[points] {r['expected']:.1f}, "
+              f"{r['seconds']:.1f}s)")
+        for k, j in enumerate(r["order"]):
+            print(f"   {k + 1:2d}. {r['answers'][j]}   P(acc) {r['P'][j, 1:].sum():.2f}  P(K) {r['P'][j, 4]:.3f}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(guesses, indent=1, ensure_ascii=False), encoding="utf-8")
     side = out.with_name(out.name.replace(".guesses.json", "") + ".scores.json") if out.name.endswith(".guesses.json") \

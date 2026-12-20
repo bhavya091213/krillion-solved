@@ -20,7 +20,9 @@ import sys
 import time
 from pathlib import Path
 
-from playwright.sync_api import Page, Response, Route
+from contextlib import contextmanager
+
+from playwright.sync_api import Page, Response, Route, sync_playwright
 
 from common import ROOT, SITE
 from dive import INPUT_SELECTOR, PROGRESS_BUTTONS, _click_if_visible, _quietly, choose_archive_day
@@ -126,6 +128,17 @@ def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: i
     return typed
 
 
+@contextmanager
+def signed_out_context(headless: bool = True):
+    """A throwaway browser with no profile: no cookies, no sign-in."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=headless)
+        try:
+            yield browser.new_context()
+        finally:
+            browser.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", choices=("daily", "unlimited", "archive"))
@@ -134,6 +147,7 @@ def main() -> int:
     parser.add_argument("--tries", type=int, default=3)
     parser.add_argument("--name", help="output name under data/live (default: from source and game)")
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--signed-out", action="store_true", help="play in a fresh browser without the saved sign-in")
     args = parser.parse_args()
     if args.source != "daily" and args.game is None:
         parser.error(f"{args.source} needs --game")
@@ -144,7 +158,8 @@ def main() -> int:
     name = args.name or ("daily" if args.source == "daily" else f"{args.source}-{args.game}")
     LIVE_DIR.mkdir(parents=True, exist_ok=True)
 
-    with signed_in_context(headless=not args.headed) as context:
+    opener = signed_out_context if args.signed_out else signed_in_context
+    with opener(headless=not args.headed) as context:
         page = context.pages[0] if context.pages else context.new_page()
         recorder = Recorder(page)
         page.goto(url, wait_until="domcontentloaded")

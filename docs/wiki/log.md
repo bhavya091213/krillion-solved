@@ -79,3 +79,14 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   Chat ratings first: 18.8% / 50.0% / 59.4% / 0.318. Blend with weight picked on held-out
   prompts: 17.5% / 51.2% / 59.4% / 0.313 (MRR +0.15 [+0.10, +0.20] vs ranker). Top-1 by size
   (under 100 / 100-999 / 1,000+): ranker 25.0 / 1.2 / 0.0, chat 29.2 / 18.8 / 3.1.
+- Wikipedia title pool (`scripts/pool/`, [wiki-pool](experiments/wiki-pool.md)): 6.3M strings; holds
+  80.8% of dev Krillions and 57.8% of those never seen in another prompt, but prompt-cosine
+  retrieval finds few (13.8% in the top 10,000). Needs a better selector before it helps.
+- Points policy ([score-policy](experiments/score-policy.md)): tier-probability model + expected-
+  points guess sequence. 300 dev prompts, 6 tries: 36.0 points per round vs 22.9 for the Krillion
+  order. Utility weightings (game points, Krillion-heavy, deep-cut-or-better) are within noise.
+- Day 158 replays in a signed-out browser (real game judgements, 6 tries per round): Krillion-order
+  solver 290 points (better than 39% of players, 3 rounds with nothing accepted); points policy
+  520 points (better than 98%: 4 deep cuts, 3 rares, every round accepted); chat model, played
+  signed in, 585 (1 Krillion). Day 157 simulated from the reveal, 6 tries: points policy 355,
+  Krillion-order solver 410, chat model 420.

@@ -1,0 +1,72 @@
+"""Live Krillion solver: prompt text only -> best guesses.
+
+    python scripts/live/solve.py --prompts data/live/<name>.json --top 10 [--out data/live/<name>.guesses.json]
+
+Input: JSON list of {"round": "p1", "text": "Name a ..."}.
+Output:
+  --out (default data/live/<name>.guesses.json): {round: [guess, ...]}, the format play.py reads.
+  <out stem>.scores.json: per round the prompt, top guesses with model score and rank, candidate count,
+  the 3 most similar past prompts and timings.
+Options: --cap (candidates kept, default 10000), --k (neighbour prompts, 40), --prior W (boost
+candidates that were a Krillion in a similar past dev prompt; off by default), --no-lm.
+Nothing here contacts a website.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import config as K
+from solver import Solver
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--prompts", type=Path, required=True)
+    ap.add_argument("--top", type=int, default=10)
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--cap", type=int, default=K.MAX_CANDIDATES)
+    ap.add_argument("--k", type=int, default=K.K_PROMPTS)
+    ap.add_argument("--prior", type=float, default=0.0)
+    ap.add_argument("--no-lm", action="store_true")
+    ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
+    args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        prompts = json.loads(args.prompts.read_text(encoding="utf-8"))
+        assert isinstance(prompts, list) and all("text" in p for p in prompts)
+    except (OSError, ValueError, AssertionError) as exc:
+        print(f"cannot read prompts from {args.prompts}: expected a list of {{round, text}} ({exc})", file=sys.stderr)
+        return 1
+    out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
+    solver = Solver(use_lm=not args.no_lm)
+    pack = solver.pack
+    guesses, details = {}, []
+    for i, p in enumerate(prompts):
+        rnd = p.get("round") or f"p{i + 1}"
+        r = solver.solve(p["text"], cap=args.cap, k=args.k, prior=args.prior, w_accept=args.w_accept)
+        top = list(zip(r["answers"][:args.top], r["score"][:args.top].tolist()))
+        guesses[rnd] = [a for a, _ in top]
+        similar = [(pack["texts"][j], round(float(s), 3)) for j, s in zip(r["neighbours"][:3], r["neighbour_sims"][:3])]
+        details.append(dict(round=rnd, text=p["text"], n_candidates=len(r["answers"]),
+                            guesses=[dict(rank=j + 1, answer=a, score=round(s, 4)) for j, (a, s) in enumerate(top)],
+                            similar_past_prompts=similar,
+                            timings={k: round(v, 2) for k, v in r["timings"].items()}))
+        print(f"\n[{rnd}] {p['text']}  ({len(r['answers'])} candidates, {r['timings']['total']:.1f}s)")
+        print(f"   nearest past prompt: {similar[0][0]} (cos {similar[0][1]})")
+        for j, (a, s) in enumerate(top):
+            print(f"   {j + 1:2d}. {a}   ({s:+.3f})")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(guesses, indent=1, ensure_ascii=False), encoding="utf-8")
+    side = out.with_name(out.name.replace(".guesses.json", "") + ".scores.json") if out.name.endswith(".guesses.json") \
+        else out.with_suffix(".scores.json")
+    side.write_text(json.dumps(details, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"\nwrote {out} and {side}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

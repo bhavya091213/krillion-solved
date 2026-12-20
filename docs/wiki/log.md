@@ -60,3 +60,16 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   everything refit from scratch: CV top-1 7.8%, top-10 32.6%, recall@50 63.9%, MRR 0.161.
 - **Locked test set scored once** (`scripts/score_test.py`, 312 prompts): top-1 3.8%, top-10
   17.9%, recall@50 38.1%, MRR 0.087; random pick 0.5%. See the index for the breakdown.
+- 2026-12-20, after the test: `promptkernel` (answer history, prompt kernel) and `tastetypes` (quip
+  reason types, recognition-recall gap): no gain beyond noise; repeat Krillions are real (30x chance,
+  strongest on country prompts) but the ranker already ranks them high. `chatcurator`: a chat model
+  picking blind from the accepted list gets 20% top-1 / 53% top-5 on 100-250 answer lists against
+  3% / 20% for the ranker (n=30). `live-solver`: candidates from history hold the Krillion 45% of the
+  time; top-10 about 4%.
+- First live games. Day 157 (archive, guesses from prompt text only): chat-model guesses 7 of 7
+  accepted as "rare", 0 Krillions; trained solver's guesses mostly not accepted. Day 158 (daily),
+  chat model re-briefed with day 157's Krillions ("one step more obscure, with a story"): 1 Krillion
+  (p6), 5 deep cuts, 1 rare; 585 points, better than 99.7% of players.
+- Working conclusion: the Krillion is defined by a fact about the answer (what the quip says). No
+  current feature carries facts. Next: Wikipedia lead text / chat-model judgements distilled into a
+  small local model; Wikipedia title pool for candidates (in progress).

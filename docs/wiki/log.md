@@ -90,3 +90,7 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   520 points (better than 98%: 4 deep cuts, 3 rares, every round accepted); chat model, played
   signed in, 585 (1 Krillion). Day 157 simulated from the reveal, 6 tries: points policy 355,
   Krillion-order solver 410, chat model 420.
+- Candidate generation benchmark ([generate](experiments/generate.md)): chat model writes 60
+  candidates from prompt text. With examples from similar past prompts, large model 77.5 points
+  per round at 6 tries and Krillion first 20%; small model 65.5 and 7%; small without examples
+  18.4 and 0%.

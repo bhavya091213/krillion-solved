@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krillion solver map</title>
+<meta name="claude:search" content="An interactive map of a solver for the word game Krillion: a flowchart of the current pipeline from prompt to ranked guesses, with a parallel chat-model route and a planned distillation branch. Each box opens a page for one approach (baselines, tree ranker, feature experiments, text models, similar prompts, taste types, chat curator, live solver, live games, locked test) with a summary, a stats table and a verdict. Deep-sea teal with coral accents; a research dashboard and experiment scoreboard.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#04222a);--ink:light-dark(#0c1f24,#e6f2f3);--mut:light-dark(#47615f,#9db9bd);
+--sea:#0a4a57;--seaink:#eaf6f7;--panel:light-dark(#e5f1f2,#0a323c);--line:light-dark(#bcd7db,#22505b);
+--coral:#ff6f5e;--coralink:light-dark(#c2382a,#ff8f80);--box:light-dark(#ffffff,#072b34)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,system-ui,sans-serif;line-height:1.05;margin:0 0 .4em}
+h1{font-size:clamp(32px,5vw,50px);font-weight:700}
+h2{font-size:clamp(26px,3.6vw,38px);font-weight:600}
+h3{font-size:20px;font-weight:600;margin-top:1.4em}
+p{max-width:70ch;margin:0 0 .9em}
+a{color:var(--coralink)}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--sea);color:var(--seaink)}
+header p{color:#bfe0e4;font-size:17px}
+nav{background:var(--sea);border-top:1px solid #1d6372;position:sticky;top:0;z-index:5}
+nav .scroll{display:flex;gap:6px;max-width:1240px;margin:0 auto;padding:8px 0}
+nav a{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:22px;color:var(--seaink);text-decoration:none;font-weight:500;font-size:15px}
+nav a:hover{background:#13606f}
+nav a[aria-current=page]{background:var(--coral);color:#2a0c07}
+a:focus-visible,nav a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}
+.fig{margin:0}
+.fig .scroll{background:var(--panel);border-radius:14px;padding:12px}
+.fig svg{display:block;width:100%;min-width:900px;height:auto;color:var(--ink)}
+.fig figcaption{color:var(--mut);font-size:14px;margin-top:10px;max-width:90ch}
+svg .bx{fill:var(--box);stroke:var(--line);stroke-width:1.5}
+svg .pl{fill:none;stroke:currentColor;stroke-width:1.4;stroke-dasharray:5 5;opacity:.75}
+svg .hot{fill:var(--coral)}
+svg a .bx{transition:stroke .15s}
+svg a:hover .bx,svg a:focus .bx{stroke:var(--coral);stroke-width:3}
+svg text{fill:currentColor;font-family:Inter,system-ui,sans-serif;font-size:12.5px}
+svg .t{font-weight:600;font-size:14px}
+svg .s{fill:var(--coralink);font-weight:600}
+svg .m{fill:var(--mut);font-size:12px}
+svg .ln{stroke:currentColor;stroke-width:1.5;fill:none}
+svg .dl{stroke:currentColor;stroke-width:1.5;fill:none;stroke-dasharray:3 5}
+svg .rl{font-size:12px;font-weight:600;fill:var(--mut)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px 28px;margin:24px 0 8px}
+.kpi b{display:block;font-family:Outfit,Inter,sans-serif;font-size:clamp(34px,5vw,48px);font-weight:600;line-height:1;color:var(--ink)}
+.kpi b.c{color:var(--coralink)}
+.kpi span{color:var(--mut);font-size:14px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:10px;background:var(--panel);color:var(--mut);vertical-align:middle;white-space:nowrap}
+.tag.cv{background:light-dark(#dcefe9,#0f3d35);color:light-dark(#1f5e4e,#8fdcc6)}
+.tag.ts{background:light-dark(#fde3df,#4a1d18);color:light-dark(#9b2a1e,#ffb3a8)}
+.tag.lv{background:light-dark(#e7e3f6,#2b2547);color:light-dark(#4b3d8f,#c9bff5)}
+.verdict{border-left:4px solid var(--coral);padding:10px 16px;background:var(--panel);border-radius:0 10px 10px 0;font-weight:500;max-width:70ch}
+.verdict b{font-family:Outfit,Inter,sans-serif}
+table{border-collapse:collapse;width:100%;margin:8px 0 18px;font-size:15px}
+th,td{text-align:end;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th:first-child,td:first-child{text-align:start}
+th{font-weight:600;color:var(--mut);font-size:14px}
+tr.hi td{font-weight:600;color:var(--coralink)}
+.tw{overflow-x:auto}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px 40px}
+.bars{display:grid;gap:8px;margin:12px 0 20px;max-width:760px}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:22px;border-radius:4px;background:var(--sea)}
+:root[data-theme=dark] .bar i{background:#4fb3c0}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .bar i{background:#4fb3c0}}
+.bar i.c{background:var(--coral)}
+.bar em{font-style:normal;font-weight:600;text-align:end}
+.tiers{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px}
+.tiers span{padding:6px 12px;border-radius:8px;background:var(--panel);font-size:14px}
+.tiers span:last-child{background:var(--coral);color:#2a0c07;font-weight:600}
+dl{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:6px 18px;max-width:900px}
+dt{font-weight:600}dd{margin:0;color:var(--mut)}
+.pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 32px;margin-top:8px}
+.pages a{display:flex;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink);min-height:44px;align-items:center}
+.pages a span{color:var(--mut);font-size:14px;text-align:end}
+.pages a:hover strong{color:var(--coralink)}
+.note{color:var(--mut);font-size:14px}
+section[hidden]{display:none}
+footer{background:var(--sea);color:#bfe0e4;font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}dl{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+<div class="wrap">
+<h1>Krillion solver map</h1>
+<p>The trained local ranker finds the Krillion 7.8% of the time on development prompts and 3.8% on the locked test. The only live Krillion so far came from a chat model.</p>
+</div>
+</header>
+<nav aria-label="Approaches"><div class="scroll" id="nav">
+<a href="#map">Map</a>
+<a href="#baselines">Baselines</a>
+<a href="#tree">Tree ranker</a>
+<a href="#features">Feature experiments</a>
+<a href="#text-models">Text models</a>
+<a href="#similar">Similar prompts</a>
+<a href="#taste">Taste types</a>
+<a href="#chat">Chat curator</a>
+<a href="#live-solver">Live solver</a>
+<a href="#live-games">Live games</a>
+<a href="#test">Locked test</a>
+</div></nav>
+
+<main>
+<!-- MAP -->
+<section id="p-map" data-v="map" class="band"><div class="wrap">
+<h2>Current pipeline</h2>
+<figure class="fig">
+<div class="scroll">
+<svg viewBox="0 0 1090 470" role="img" aria-label="Current Krillion pipeline: the prompt feeds a trained local route (candidate pool, acceptance filter, features, tuned tree ensemble, ranked guesses) and a chat-model route (chat-model guesses typed into the game); a planned distillation branch turns chat-model ratings into a small local model that feeds the tree.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="rl" x="160" y="26">Trained route, runs locally</text>
+<text class="rl" x="160" y="262">Chat-model route</text>
+<text class="rl" x="160" y="378">Planned: distillation</text>
+
+<!-- row 1 -->
+<rect class="bx" x="10" y="40" width="110" height="100" rx="10"/>
+<text class="t" x="65" y="72" text-anchor="middle">Prompt</text>
+<text x="65" y="94" text-anchor="middle">"Name a ..."</text>
+<text class="m" x="65" y="114" text-anchor="middle">7 per dive</text>
+
+<a href="#live-solver"><rect class="bx" x="160" y="40" width="180" height="100" rx="10"/>
+<text class="t" x="174" y="64">Candidate pool</text>
+<text class="s" x="174" y="86">Krillion inside: 45%</text>
+<text class="m" x="174" y="106">40 similar past prompts</text>
+<text class="m" x="174" y="122">+ 20,000 nearest answers</text></a>
+
+<a href="#live-solver"><rect class="bx" x="160" y="168" width="180" height="58" rx="10" stroke-dasharray="6 4"/>
+<text class="t" x="174" y="192">Wikipedia title pool</text>
+<text class="s" x="174" y="212">in progress</text></a>
+
+<a href="#live-solver"><rect class="bx" x="380" y="40" width="160" height="100" rx="10"/>
+<text class="t" x="394" y="64">Acceptance filter</text>
+<text class="s" x="394" y="86">AUC 0.86-0.88</text>
+<text class="m" x="394" y="106">"would the game</text>
+<text class="m" x="394" y="122">accept this?"</text></a>
+
+<a href="#features"><rect class="bx" x="580" y="40" width="170" height="100" rx="10"/>
+<text class="t" x="594" y="62">Features</text>
+<text class="s" x="594" y="82">25 + 25 + 4 columns</text>
+<text class="m" x="594" y="100">familiarity, embeddings</text>
+<text class="m" x="594" y="116">Wikipedia views, depth</text>
+<text class="m" x="594" y="132">language model</text></a>
+
+<a href="#tree"><rect class="bx" x="790" y="40" width="150" height="100" rx="10"/>
+<text class="t" x="804" y="64">Tuned tree</text>
+<text class="t" x="804" y="82">ensemble</text>
+<text class="s" x="804" y="104">CV MRR 0.161</text>
+<text class="m" x="804" y="122">test MRR 0.087</text></a>
+
+<a href="#test"><rect class="bx" x="975" y="40" width="105" height="100" rx="10"/>
+<text class="t" x="988" y="64">Ranked</text>
+<text class="t" x="988" y="82">guesses</text>
+<text class="s" x="988" y="104">test top-1 3.8%</text>
+<text class="m" x="988" y="122">live top-10 ~4%</text></a>
+
+<line class="ln" x1="120" y1="90" x2="158" y2="90" marker-end="url(#ar)"/>
+<line class="ln" x1="340" y1="90" x2="378" y2="90" marker-end="url(#ar)"/>
+<text class="m" x="359" y="82" text-anchor="middle">union</text>
+<line class="ln" x1="540" y1="90" x2="578" y2="90" marker-end="url(#ar)"/>
+<text class="m" x="559" y="82" text-anchor="middle">10,000</text>
+<line class="ln" x1="750" y1="90" x2="788" y2="90" marker-end="url(#ar)"/>
+<line class="ln" x1="940" y1="90" x2="973" y2="90" marker-end="url(#ar)"/>
+<line class="pl" x1="250" y1="168" x2="250" y2="142" marker-end="url(#ar)"/>
+
+<!-- row 2 -->
+<line class="ln" x1="65" y1="140" x2="65" y2="312"/>
+<line class="ln" x1="65" y1="312" x2="158" y2="312" marker-end="url(#ar)"/>
+<a href="#chat"><rect class="bx" x="160" y="272" width="380" height="80" rx="10"/>
+<text class="t" x="174" y="296">Chat-model guesses</text>
+<text class="s" x="174" y="318">blind pick test: top-1 18.3%, top-5 50.0%</text>
+<text class="m" x="174" y="338">from the prompt text only</text></a>
+<line class="ln" x1="540" y1="312" x2="578" y2="312" marker-end="url(#ar)"/>
+<text class="m" x="559" y="304" text-anchor="middle">typed</text>
+<a href="#live-games"><rect class="bx" x="580" y="272" width="170" height="80" rx="10"/>
+<text class="t" x="594" y="296">Live game</text>
+<text class="s" x="594" y="318">Day 158: 1 Krillion</text>
+<text class="m" x="594" y="338">585 points</text></a>
+
+<!-- row 3 planned -->
+<line class="dl" x1="350" y1="352" x2="350" y2="388" marker-end="url(#ar)"/>
+<rect class="bx" x="160" y="390" width="380" height="64" rx="10" stroke-dasharray="6 4"/>
+<text class="t" x="174" y="416">Chat-model ratings of candidates</text>
+<text class="m" x="174" y="438">training labels, pilot running</text>
+<line class="dl" x1="540" y1="422" x2="578" y2="422" marker-end="url(#ar)"/>
+<rect class="bx" x="580" y="390" width="170" height="64" rx="10" stroke-dasharray="6 4"/>
+<text class="t" x="594" y="416">Small local model</text>
+<text class="m" x="594" y="438">planned</text>
+<polyline class="dl" points="750,422 865,422 865,142" marker-end="url(#ar)"/>
+<text class="m" x="875" y="300">adds a fact-aware</text>
+<text class="m" x="875" y="316">score (planned)</text>
+</svg>
+</div>
+<figcaption>Solid boxes are built; dashed boxes are in progress or planned. Click a box to open its page. CV = development cross-validation; test = locked test, scored once; live = real games, tiny samples.</figcaption>
+</figure>
+
+<div class="kpis">
+<div class="kpi"><b>7.8%</b><span>top-1, development CV <span class="tag cv">dev CV</span></span></div>
+<div class="kpi"><b>3.8%</b><span>top-1, locked test (random 0.5%) <span class="tag ts">test</span></span></div>
+<div class="kpi"><b class="c">585</b><span>points on Day 158, 1 Krillion, chat model <span class="tag lv">live</span></span></div>
+</div>
+
+<h3>Working conclusion</h3>
+<p>A Krillion is defined by a striking fact about the answer, the thing the curator's quip states. None of the trained features carry facts, which is why the ranker has stalled. Two pieces of work are in progress: a Wikipedia title pool to widen the candidates, and a distillation pilot in which chat-model ratings of candidates train a small local model.</p>
+
+<h3>Approach pages</h3>
+<div class="pages">
+<a href="#baselines"><strong>Baselines</strong><span>replaced</span></a>
+<a href="#tree"><strong>Tree ranker</strong><span>adopted</span></a>
+<a href="#features"><strong>Feature experiments</strong><span>2 of 4 adopted</span></a>
+<a href="#text-models"><strong>Text models</strong><span>not adopted</span></a>
+<a href="#similar"><strong>Similar prompts</strong><span>not adopted</span></a>
+<a href="#taste"><strong>Taste types</strong><span>not adopted</span></a>
+<a href="#chat"><strong>Chat curator</strong><span>in use, being distilled</span></a>
+<a href="#live-solver"><strong>Live solver</strong><span>built, weak</span></a>
+<a href="#live-games"><strong>Live games</strong><span>2 days played</span></a>
+<a href="#test"><strong>Locked test</strong><span>scored once</span></a>
+</div>
+
+<div class="cols">
+<div>
+<h3>The game and the data</h3>
+<p>krillion.io gives 7 prompts per dive, each "Name a ...". Every accepted answer has a tier:</p>
+<div class="tiers"><span>plankton 10</span><span>too clever 15</span><span>schooler 30</span><span>rare 60</span><span>deep cut 85</span><span>Krillion 100</span></div>
+<p>1,624 prompts with 4,353,487 accepted answers. 1,274 development prompts in 5 folds; 312 locked test prompts, scored once.</p>
+</div>
+<div>
+<h3>Terms</h3>
+<dl>
+<dt>Top-1</dt><dd>Share of prompts where the first guess is a Krillion.</dd>
+<dt>Top-10</dt><dd>Share where a Krillion is in the first 10 guesses.</dd>
+<dt>Recall@50</dt><dd>Share where a Krillion is in the first 50.</dd>
+<dt>MRR</dt><dd>Average of 1 / rank of the first Krillion; 1.0 is perfect. Steadier than top-1.</dd>
+<dt>Dev CV</dt><dd>Development prompts, 5-fold cross-validation.</dd>
+</dl>
+</div>
+</div>
+</div></section>
+
+<!-- BASELINES -->
+<section id="p-baselines" data-v="baselines" class="band" hidden><div class="wrap">
+<h2>Baselines</h2>
+<p>Simple rules set the floor. Picking the least familiar word already beats random by a wide margin, and a first tree ranker on familiarity plus embeddings did no better than that rule.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Method <span class="tag cv">dev CV</span></th><th>Top-1</th><th>Top-10</th></tr></thead>
+<tbody>
+<tr><td>Random pick</td><td>1.1%</td><td>10.9%</td></tr>
+<tr><td>Least familiar word (wordfreq)</td><td>5.5%</td><td>24.7%</td></tr>
+<tr><td>Learned familiarity tables</td><td>5.4%</td><td></td></tr>
+<tr><td>Tree ranker: familiarity + embeddings</td><td>5.2%</td><td>24.5%</td></tr>
+</tbody></table></div>
+<p>The Krillion is not the rarest answer: its median familiarity rank sits about a third of the way up its list. Elimination as a separate step was also tried: keeping 90% of Krillions removes only about 40% of answers.</p>
+<p class="verdict"><b>Verdict:</b> replaced by the tree ranker with Wikipedia page views.</p>
+</div></section>
+
+<!-- TREE -->
+<section id="p-tree" data-v="tree" class="band" hidden><div class="wrap">
+<h2>Tree ranker: base to final</h2>
+<p>A LightGBM ranker scores every answer in a prompt's list. Adding Wikipedia page views made it the base. Regularising it (small trees, balanced binary loss, seed averaging) gave the biggest single step, then Wikipedia depth and four language-model columns added small, repeatable gains.</p>
+<div class="bars" aria-label="MRR by step, development CV">
+<div class="bar"><span>Base (+ page views)</span><i style="width:83.9%"></i><em>0.135</em></div>
+<div class="bar"><span>Tuned setup</span><i style="width:94.4%"></i><em>0.152</em></div>
+<div class="bar"><span>+ Wikipedia depth</span><i style="width:98.1%"></i><em>0.158</em></div>
+<div class="bar"><span>Final (+ language model)</span><i class="c" style="width:100%"></i><em>0.161</em></div>
+</div>
+<p class="note">MRR by step, development CV. Final model: tuned binary LightGBM, 7 leaves, min 200 rows per leaf, 300 rounds, on 25 base + 25 Wikipedia depth + 4 language-model (distilgpt2) columns, 10-model ensemble (5 seeds x 2 auxiliary builds).</p>
+<h3>Scoreboard <span class="tag cv">dev CV, 1,274 prompts</span></h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Model</th><th>Top-1</th><th>Top-10</th><th>Recall@50</th><th>MRR</th></tr></thead>
+<tbody>
+<tr><td>Random pick</td><td>1.1%</td><td>10.9%</td><td></td><td></td></tr>
+<tr><td>Least familiar word</td><td>5.5%</td><td>24.7%</td><td></td><td></td></tr>
+<tr><td>Familiarity + embeddings</td><td>5.2%</td><td>24.5%</td><td></td><td></td></tr>
+<tr><td>+ Wikipedia page views (base)</td><td>6.1%</td><td>28.4%</td><td>58.7%</td><td>0.135</td></tr>
+<tr><td>Base + cross-encoder blend (30%)</td><td>6.3%</td><td>29.6%</td><td></td><td>0.138</td></tr>
+<tr><td>Base + Wikipedia depth</td><td>6.1%</td><td>29.7%</td><td>59.3%</td><td>0.139</td></tr>
+<tr><td>Base + word ratings</td><td>7.1%</td><td>29.3%</td><td>57.1%</td><td>0.142</td></tr>
+<tr><td>Base + surprise</td><td>7.4%</td><td>30.5%</td><td>58.9%</td><td>0.147</td></tr>
+<tr><td>Tuned setup, base features</td><td>6.7%</td><td>33.0%</td><td>61.8%</td><td>0.152</td></tr>
+<tr><td>Base blended with two text models</td><td>6.6%</td><td>30.9%</td><td>60.4%</td><td>0.148</td></tr>
+<tr><td>Tuned + Wikipedia depth, 10-model ensemble</td><td>7.4%</td><td>33.3%</td><td>62.3%</td><td>0.158</td></tr>
+<tr class="hi"><td>Final: + 4 language-model columns</td><td>7.8%</td><td>32.6%</td><td>63.9%</td><td>0.161</td></tr>
+</tbody></table></div>
+<p class="note">Top-1 has a +/-1.3 point noise band on 1,274 prompts. Adding 20 random columns costs about 0.003-0.005 MRR, so gains below 0.005 are treated as noise. A leak audit found no leakage before the test was scored.</p>
+<p class="verdict"><b>Verdict:</b> adopted. This is the ranker inside the live solver.</p>
+</div></section>
+
+<!-- FEATURES -->
+<section id="p-features" data-v="features" class="band" hidden><div class="wrap">
+<h2>Feature experiments</h2>
+<p>Four families of extra columns were tested, first on the base ranker and then on the tuned setup. What looked good on the base did not always survive the tuned setup, and the reverse happened for Wikipedia depth.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Block <span class="tag cv">dev CV</span></th><th>On base: MRR (base 0.135)</th><th>On tuned setup</th><th>Verdict</th></tr></thead>
+<tbody>
+<tr><td>Word ratings (humour, concreteness, emotion)</td><td>0.142</td><td>+0.0004 MRR, noise</td><td>Not adopted</td></tr>
+<tr><td>Surprise (less typical than the obvious answers)</td><td>0.147</td><td>-0.003 MRR; nested lift tables -0.002</td><td>Not adopted</td></tr>
+<tr><td>Wikipedia depth (25 columns)</td><td>0.139, noise</td><td>+0.0077 MRR, 10 of 10 paired runs</td><td>Adopted</td></tr>
+<tr><td>Language model (distilgpt2, 4 columns)</td><td>0.143</td><td>+0.004 MRR, 10 of 10 runs; recall@50 +1.6</td><td>Adopted</td></tr>
+</tbody></table></div>
+<h3>The leak in the surprise lift columns</h3>
+<p>Surprise's four lift-table columns were fitted out of fold but not nested, so a training row's table included the held-out fold's labels. That made its 0.147 mildly optimistic. Rebuilt with proper nesting, the lift tables hurt (-0.002 MRR), and neither block entered the final model.</p>
+<h3>What did not help at all</h3>
+<p>Name "charm" measured directly (odd word combinations, distance between words, alliteration, name shape) scored the same as random columns. Better Wikipedia matching, other-language editions and mobile share showed the Krillion looks like any "rare" answer: 85.7% have a Wikipedia article (deep cuts 42.7%).</p>
+<p class="verdict"><b>Verdict:</b> Wikipedia depth and language model adopted; word ratings and surprise not adopted.</p>
+</div></section>
+
+<!-- TEXT MODELS -->
+<section id="p-text-models" data-v="text-models" class="band" hidden><div class="wrap">
+<h2>Text and satisfaction models</h2>
+<p>A cross-encoder and a bi-encoder read only the prompt and the answer, trained on the curator's own choices: Krillions, quipped answers and tiers. They learn the taste only weakly, and once stacked honestly on the final ranker they add nothing.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Variant <span class="tag cv">dev CV</span></th><th>Top-1</th><th>MRR</th></tr></thead>
+<tbody>
+<tr><td>Cross-encoder alone, Krillion labels only</td><td>4.0%</td><td>0.101</td></tr>
+<tr><td>Text models alone (range)</td><td></td><td>0.10-0.12</td></tr>
+<tr><td>Base tree + cross-encoder blend</td><td>6.3%</td><td>0.138</td></tr>
+<tr><td>Three-way blend on base tree (weights picked on dev)</td><td>6.6%</td><td>0.148</td></tr>
+<tr><td>Final-stage ranker alone (combine)</td><td></td><td>0.1576</td></tr>
+<tr><td>+ bi-encoder, weights picked on held-out folds</td><td></td><td>0.1568</td></tr>
+<tr><td>+ three-way blend, held-out weights</td><td></td><td>0.1566</td></tr>
+</tbody></table></div>
+<p>With honest weight selection every fold picked weight 0 for the cross-encoder. Quip and tier labels added nothing over Krillion-only training, and graded labels giving "rare" answers partial credit were clearly worse.</p>
+<p class="verdict"><b>Verdict:</b> not adopted. No gain when stacked honestly.</p>
+</div></section>
+
+<!-- SIMILAR -->
+<section id="p-similar" data-v="similar" class="band" hidden><div class="wrap">
+<h2>Similar prompts and repeat Krillions</h2>
+<p>The curator does reuse favourites: an answer that was a Krillion in another prompt is about 30 times more likely to be a Krillion again, most of all on country prompts. But the ranker already puts those answers near the top, so history columns did not move the score.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Fact <span class="tag cv">dev only</span></th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Krillions that were a Krillion elsewhere</td><td>6.4% (other answers 0.21%)</td></tr>
+<tr><td>Country prompts: Krillion rows that are repeats</td><td>55 of 120 (49 of 1,508 elsewhere)</td></tr>
+<tr><td>Rank the final model already gives a flagged Krillion</td><td>median 5</td></tr>
+<tr><td>Answer-history columns (idea A)</td><td>+0.0022 MRR per run; ensemble +0.0001</td></tr>
+<tr><td>Prompt-kernel columns (idea B)</td><td>-0.0017 MRR; recall@50 -1.2</td></tr>
+</tbody></table></div>
+<p class="verdict"><b>Verdict:</b> not adopted. Real effect, no score gain. History is still used to build live candidates.</p>
+</div></section>
+
+<!-- TASTE -->
+<section id="p-taste" data-v="taste" class="band" hidden><div class="wrap">
+<h2>Taste types</h2>
+<p>Reading the curator's quips shows clear reasons for each pick: a story, a record, the only exception, a vivid detail, an origin. A detector per type learned the same generic signal, and the type cannot be predicted from the prompt, so nothing was gained.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Quip type <span class="tag cv">dev only</span></th><th>Quips</th><th>Of which Krillions</th></tr></thead>
+<tbody>
+<tr><td>Story</td><td>681</td><td>248</td></tr>
+<tr><td>Provenance</td><td>664</td><td>239</td></tr>
+<tr><td>Record or scale</td><td>799</td><td>254</td></tr>
+<tr><td>Only or paradox</td><td>438</td><td>168</td></tr>
+<tr><td>Vivid detail</td><td>1,028</td><td>297</td></tr>
+<tr><td>Origin or first</td><td>791</td><td>303</td></tr>
+</tbody></table></div>
+<p>Type from prompt: log-loss 1.786 against 1.782 for the class prior. Detectors alone: MRR 0.106-0.119. Every paired difference against the final model is within +/-0.0015 MRR. A "recognised but not recalled" gap block cost 1.6 points of recall@50.</p>
+<p class="verdict"><b>Verdict:</b> not adopted. The types point to facts, which the features cannot see.</p>
+</div></section>
+
+<!-- CHAT -->
+<section id="p-chat" data-v="chat" class="band" hidden><div class="wrap">
+<h2>Chat-model curator</h2>
+<p>A chat model picked blind from 60 past accepted lists, committing 5 guesses per prompt before scoring. On mid-sized lists it was far better than the ranker, and the two methods hit almost entirely different prompts.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>List size <span class="tag cv">dev, n=60</span></th><th>n</th><th>Chat top-1</th><th>Chat top-5</th><th>Ranker top-1</th><th>Ranker top-5</th></tr></thead>
+<tbody>
+<tr><td>Under 100</td><td>30</td><td>16.7%</td><td>46.7%</td><td>23.3%</td><td>40.0%</td></tr>
+<tr class="hi"><td>100-250</td><td>30</td><td>20.0%</td><td>53.3%</td><td>3.3%</td><td>20.0%</td></tr>
+<tr><td>All</td><td>60</td><td>18.3%</td><td>50.0%</td><td>13.3%</td><td>30.0%</td></tr>
+</tbody></table></div>
+<p>One hit is 3.3 points at n=30, so the small-list gap is noise; the mid-list gap is large. Of 11 chat top-1 hits and 8 ranker top-1 hits, only one is shared. Reordering the chat model's 5 guesses by the ranker's score gave 25.0% top-1 (rule chosen after seeing results). One small leak: an example Krillion in the brief was the model's correct top pick on one prompt.</p>
+<p class="verdict"><b>Verdict:</b> in use for live play; being distilled into a small local model (pilot in progress).</p>
+</div></section>
+
+<!-- LIVE SOLVER -->
+<section id="p-live-solver" data-v="live-solver" class="band" hidden><div class="wrap">
+<h2>Live solver, prompt text only</h2>
+<p>For a brand-new prompt there is no accepted list, so the solver builds one: answers from the 40 most similar past prompts plus the 20,000 nearest answers out of 3.37 million, cut to 10,000 by an acceptance model, then ranked by the final tree. The Krillion is in the pool less than half the time.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Pool cap <span class="tag cv">100 dev prompts</span></th><th>Krillion in pool</th><th>Top-1</th><th>Top-10</th><th>Seconds per prompt</th></tr></thead>
+<tbody>
+<tr><td>2,000</td><td>28%</td><td>0%</td><td>4%</td><td>1.7</td></tr>
+<tr><td>4,000</td><td>35%</td><td>0%</td><td>3%</td><td>2.7</td></tr>
+<tr class="hi"><td>10,000 (default)</td><td>45%</td><td>0%</td><td>4%</td><td>5.3</td></tr>
+</tbody></table></div>
+<p class="note">Top-1 and top-10 are optimistic here: the saved ranker saw these prompts' labels. Pool recall and the acceptance model (AUC 0.86-0.88) are honest. Across all settings tried, top-1 is 0-2%.</p>
+<p><b>The ceiling is history:</b> 29.4% of Krillions never appear in any other prompt, so about 75% is the most any history-based pool can reach. A Wikipedia title pool is being added to widen it (in progress). Spelling constraints such as "starts with a vowel" are not checked yet.</p>
+<p class="verdict"><b>Verdict:</b> built and working, but weak. In progress: Wikipedia title pool.</p>
+</div></section>
+
+<!-- LIVE GAMES -->
+<section id="p-live-games" data-v="live-games" class="band" hidden><div class="wrap">
+<h2>Live games</h2>
+<p>Two real games, guesses made from the prompt text only. These are single days, so they show what is possible, not a rate.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Day <span class="tag lv">live</span></th><th>Who guessed</th><th>Result</th><th>Points</th><th>Better than</th></tr></thead>
+<tbody>
+<tr><td>157, 19 Dec (archive)</td><td>Chat model</td><td>7 of 7 accepted as rare, 0 Krillions</td><td>420</td><td>95% of players</td></tr>
+<tr class="hi"><td>158, 20 Dec (daily)</td><td>Chat model, re-briefed with day 157's Krillions</td><td>1 Krillion, 5 deep cuts, 1 rare</td><td>585</td><td>99.7% of players</td></tr>
+</tbody></table></div>
+<p>The Day 158 Krillion was Ubykh, for "a spoken language starting with a vowel". On Day 157 the trained solver's guesses were mostly not accepted by the game.</p>
+<p class="verdict"><b>Verdict:</b> the chat-model route is the one scoring today; the trained route has not yet hit a live Krillion.</p>
+</div></section>
+
+<!-- TEST -->
+<section id="p-test" data-v="test" class="band" hidden><div class="wrap">
+<h2>Locked test result</h2>
+<p>The final model was scored once on 312 held-back prompts (archive days 127-156 and 15 unlimited games). The overall number is about half the development figure, mostly because the test answer lists are far larger: 60% of test prompts have over 1,000 answers against 22% in development.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Group <span class="tag ts">test</span></th><th>n</th><th>Top-1</th><th>Top-10</th><th>Recall@50</th><th>MRR</th></tr></thead>
+<tbody>
+<tr class="hi"><td>All</td><td>312</td><td>3.8%</td><td>17.9%</td><td>38.1%</td><td>0.087</td></tr>
+<tr><td>Archive</td><td>210</td><td>2.4%</td><td>12.9%</td><td>28.1%</td><td>0.061</td></tr>
+<tr><td>Unlimited</td><td>102</td><td>6.9%</td><td>28.4%</td><td>58.8%</td><td>0.141</td></tr>
+<tr><td>Lists under 100</td><td>38</td><td>10.5%</td><td>57.9%</td><td>92.1%</td><td>0.243</td></tr>
+<tr><td>Lists 100-999</td><td>86</td><td>8.1%</td><td>24.4%</td><td>59.3%</td><td>0.141</td></tr>
+<tr><td>Lists 1k-10k</td><td>126</td><td>0.8%</td><td>8.7%</td><td>22.2%</td><td>0.039</td></tr>
+<tr><td>Lists over 10k</td><td>62</td><td>0.0%</td><td>3.2%</td><td>8.1%</td><td>0.014</td></tr>
+</tbody></table></div>
+<p>Random pick on the test set: 0.5% top-1. Reweighted to the development size mix, test top-1 is about 7.2%. Top-1 interval on all prompts: +/-2.1 points. Lists of 1,000+ answers remain essentially unsolved.</p>
+<p class="verdict"><b>Verdict:</b> final and closed. The test set is not to be tuned against again.</p>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Source: the project wiki (index, log, findings, experiment pages) and the project log of 20 Dec 2026.</div></footer>
+
+<script>
+{
+const views=[...document.querySelectorAll('section[data-v]')];
+const links=[...document.querySelectorAll('#nav a')];
+const names=views.map(s=>s.dataset.v);
+const show=()=>{
+  const h=location.hash.slice(1);
+  const v=names.includes(h)?h:'map';
+  for(const s of views)s.hidden=s.dataset.v!==v;
+  for(const a of links){if(a.getAttribute('href')==='#'+v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+  const cur=links.find(a=>a.getAttribute('href')==='#'+v);
+  if(cur)cur.scrollIntoView({block:'nearest',inline:'nearest'});
+  if(h&&names.includes(h))window.scrollTo(0,0);
+};
+addEventListener('hashchange',show);
+show();
+}
+</script>
+</body>
+</html>

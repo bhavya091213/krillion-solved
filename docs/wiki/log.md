@@ -73,3 +73,9 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
 - Working conclusion: the Krillion is defined by a fact about the answer (what the quip says). No
   current feature carries facts. Next: Wikipedia lead text / chat-model judgements distilled into a
   small local model; Wikipedia title pool for candidates (in progress).
+- `distill` pilot: 8 chat-model agents rated the ranker's top-60 candidates (blind, alphabetised,
+  0-10) for 160 development prompts (`scripts/experiments/distill/`). A Krillion is in the
+  shortlist for 67.5% of prompts. Ranker: top-1 8.1%, top-5 21.9%, top-10 31.2%, MRR 0.161.
+  Chat ratings first: 18.8% / 50.0% / 59.4% / 0.318. Blend with weight picked on held-out
+  prompts: 17.5% / 51.2% / 59.4% / 0.313 (MRR +0.15 [+0.10, +0.20] vs ranker). Top-1 by size
+  (under 100 / 100-999 / 1,000+): ranker 25.0 / 1.2 / 0.0, chat 29.2 / 18.8 / 3.1.

@@ -103,3 +103,8 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
 - Metaprompt ([generate](experiments/generate.md)): one fixed instruction written from 1,174 past
   prompts' Krillions. Small model with it alone: 65.5 points per round at 6 tries, Krillion first
   6% (equal to retrieved examples); with examples as well 69.6 and 7%.
+- Local model test, paused part-way (2026-12-20). llama.cpp b13549 Vulkan build runs on the RX 6900
+  XT. Gemma 3 4B (Q4_K_M) with the metaprompt, 100 prompts: 36.1 points per round at 6 tries,
+  39.5% of candidates accepted, Krillion first 0%; about 98 tokens/s, 4-10 s per prompt. Not yet
+  run: 4B with examples (20 of 100 done), Gemma 3 12B (downloaded) in all three arms. Resume with
+  `scripts/experiments/generate/run_local.py` (skips finished shards).

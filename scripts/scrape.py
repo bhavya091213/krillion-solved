@@ -165,6 +165,8 @@ class Scrape:
         self._retire(run)
 
     def _retire(self, run: DiveRun) -> None:
+        if run not in self.active:
+            return
         self.active.remove(run)
         run.close()
         try:

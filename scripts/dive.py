@@ -12,6 +12,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, Response, Route
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
@@ -98,6 +99,14 @@ def _record(url: str, status: int, read_text, capture: Capture) -> None:
         capture.meta = payload
 
 
+def _quietly(action) -> None:
+    """Run a browser call whose failure (tab already closed or crashed) changes nothing."""
+    try:
+        action()
+    except PlaywrightError:
+        pass
+
+
 def _listen(page: Page, source: Source, game: int, capture: Capture):
     """Record the game's prompts and its reveal as the page loads them.
 
@@ -118,10 +127,13 @@ def _listen(page: Page, source: Source, game: int, capture: Capture):
             response = route.fetch(timeout=REVEAL_FETCH_TIMEOUT_MS)
         except Exception as exc:
             capture.errors.append(f"{reveal_url}: {type(exc).__name__}")
-            route.abort()
+            _quietly(route.abort)
             return
-        _record(reveal_url, response.status, response.text, capture)
-        route.fulfill(response=response)
+        try:
+            _record(reveal_url, response.status, response.text, capture)
+            _quietly(lambda: route.fulfill(response=response))
+        finally:
+            _quietly(response.dispose)  # else the driver keeps every body until exit
 
     def is_reveal(url: str) -> bool:
         return url.split("?")[0] == reveal_url
@@ -212,4 +224,4 @@ class DiveRun:
 
     def close(self) -> None:
         self.page.remove_listener("response", self._on_response)
-        self.page.unroute(self._is_reveal, self._on_reveal)
+        _quietly(lambda: self.page.unroute(self._is_reveal, self._on_reveal))

@@ -100,3 +100,6 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   calibration: no gain. Day 158 signed-out replay: 520 again (4 deep cuts, 3 rares, 11 submissions
   against 15 for v1). Re-ranking chat candidates with the tier model helps a weak generator
   (18 -> 66) and hurts the large model's own order (77.5 -> 74.8, Krillion rate 21% -> 5%).
+- Metaprompt ([generate](experiments/generate.md)): one fixed instruction written from 1,174 past
+  prompts' Krillions. Small model with it alone: 65.5 points per round at 6 tries, Krillion first
+  6% (equal to retrieved examples); with examples as well 69.6 and 7%.

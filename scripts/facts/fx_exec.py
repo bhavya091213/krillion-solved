@@ -12,13 +12,14 @@ means not dissolved (no P576) unless the prompt asks for former ones.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 
 import numpy as np
 
 import fx_parse
-from fx_index import FX, norm_key
+from fx_index import FX, norm_key, plural_variants
 from fx_parse import CLASSES, DATA
 
 COUNTRY, SOVEREIGN, HUMAN = 6256, 3624078, 5
@@ -28,6 +29,10 @@ KNOWN = {k: v for k, v in DATA["known_qids"].items() if not k.startswith("_")}
 REGION_MEMBERS = {int(k): v for k, v in DATA["region_members"].items()}
 ORG_MEMBERS = {k: v for k, v in DATA.get("org_members", {}).items() if not k.startswith("_")}
 CASE_MIN_SITELINKS = 20  # case restoration: ignore obscure items whose label happens to equal a common word
+KIND_MIN_ROWS = 15  # a resolved kind (fx_parse KINDS) with fewer rows is too thin to be a useful lookup
+KIND_MAX_ROWS = 1_500  # ... and one with more is too generic (dev: precision 0.11 -> 0.24 against 20,000)
+TAXON = 16521
+KIND_MAX_NODES = 60_000  # P279 closure size at which a candidate class counts as too generic
 
 
 @dataclass
@@ -40,6 +45,11 @@ class Result:
     info: dict = field(default_factory=dict)  # pattern, v2 sub-patterns, n_terms, completeness hints
 
 
+def kinds_enabled() -> bool:
+    """Dynamic kind lookup (fx_parse._dyn_class) is opt-in: KRILLION_FACT_KINDS=1."""
+    return os.environ.get("KRILLION_FACT_KINDS", "0").strip() == "1"
+
+
 class Engine:
     def __init__(self, fx: FX):
         self.fx = fx
@@ -49,12 +59,16 @@ class Engine:
         self._first17: np.ndarray | None = None
         self._org_rows: dict[str, np.ndarray] = {}
         self._case: dict[str, str | None] = {}
+        self._kinds: dict[str, list[int] | None] = {}
         fx_parse.set_namer(self.case_name)  # lowercase hand-typed prompts: restore names from the labels
+        # kinds outside the hand class table, by Wikidata class label: changes the engine output of ~118 dev
+        # prompts, so it stays off (KRILLION_FACT_KINDS=1 turns it on) until points6 is refitted and measured
+        fx_parse.set_kinder(self.kind_qids if kinds_enabled() else None)
 
     # ------------------------------------------------------------------ classes
     def class_rows(self, cls: str) -> np.ndarray:
         if cls not in self._cls:
-            fx, d = self.fx, CLASSES[cls]
+            fx, d = self.fx, fx_parse.class_def(cls)
             if "occ" in d:
                 occ = fx.descendants(d["occ"])
                 rows = np.intersect1d(fx.p["P31"].rows_with([HUMAN]), fx.p["P106"].rows_with(occ))
@@ -69,6 +83,45 @@ class Engine:
                 rows = rows[np.isnan(fx.num["P576"][rows])]
             self._cls[cls] = rows
         return self._cls[cls]
+
+    def kind_qids(self, phrase: str) -> list[int] | None:
+        """The Wikidata class a kind phrase names ("noodle dish", "martial art"), for fx_parse; None if unsure.
+
+        Candidates: items whose label / alias / enwiki key is the phrase (or a singular / plural of it) and that
+        have a P279 parent (a class, not a film or band named like the phrase) and are not taxa; a match on an
+        alias only counts when the label keeps the phrase's head noun. Size = instances of its P279 closure plus
+        its subclasses. Choice: exact label match first, then the largest class. Refused when the
+        chosen class has fewer than KIND_MIN_ROWS rows (too thin to be useful) or more than KIND_MAX_ROWS
+        (too generic: "object", "product")."""
+        k = norm_key(phrase)
+        if k not in self._kinds:
+            self._kinds[k] = self._resolve_kind(k)
+        return self._kinds[k]
+
+    def _resolve_kind(self, k: str) -> list[int] | None:
+        fx = self.fx
+        keys = [k] + plural_variants(k)
+        hits = fx.lookup(keys)
+        best = None
+        heads = {k.rpartition(" ")[2]} | {v.rpartition(" ")[2] for v in plural_variants(k)}
+        for r in fx.rows_of(sorted({q for v in keys for q in hits.get(v, ())})).tolist():
+            if not len(fx.p["P279"].of(r)) or TAXON in fx.p["P31"].of(r).tolist():
+                continue  # not a class, or a taxon (its species hang off P171, not P279 / P31)
+            lab = norm_key(re.sub(r"\s*\([^()]*\)\s*$", "", fx.labels[r] or ""))
+            exact = lab in keys or k in plural_variants(lab)
+            if not exact and not heads & set(lab.split()):
+                continue  # an alias match must keep the head noun ("amphibian" is no amphibious aircraft)
+            q = int(fx.qid[r])
+            d = fx.descendants([q], max_nodes=KIND_MAX_NODES)
+            if len(d) >= KIND_MAX_NODES:
+                n = KIND_MAX_ROWS + 1
+            else:
+                n = len(np.union1d(fx.p["P31"].rows_with(d), fx.rows_of(d - {q})))
+            if n >= KIND_MIN_ROWS and (best is None or (exact, n) > best[:2]):
+                best = (exact, n, q)
+        if best is None or best[1] > KIND_MAX_ROWS:
+            return None
+        return [best[2]]
 
     def countries(self) -> np.ndarray:
         """Current countries (P31 under Q6256 country, no P576)."""

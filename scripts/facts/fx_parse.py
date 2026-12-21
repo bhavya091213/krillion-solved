@@ -100,6 +100,101 @@ def _class_of(phrase: str) -> str | None:
     return None
 
 
+# Kinds outside the hand table ("a type of noodle", "a common sports injury", "a nut or seed butter"): the
+# phrase is resolved to a Wikidata class by label / alias through a resolver that fx_exec.Engine registers
+# (set_kinder; without one nothing changes). Resolved classes are kept in KINDS under the phrase; class_def()
+# reads both tables. Filler adjectives are dropped only when the full phrase is not a class itself.
+FILLER = re.compile(r"^(?:(?:most |very )?(?:common|commonly known|popular|famous|well known|known|classic|"
+                    r"traditional|typical|notable|iconic|everyday) )+")
+TYPE_OF = re.compile(r"^(?:types?|kinds?|variet(?:y|ies)|sorts?|forms?|styles?) of ")
+KIND_STOP = {"thing", "things", "something", "anything", "object", "item", "example", "word", "name", "one",
+             "type", "kind", "sort", "place", "person", "someone", "people", "answer", "term", "noun"}
+PLAIN_DEF = {"p31", "sub"}  # hand classes that can join a union with resolved kinds
+KINDS: dict[str, dict] = {}
+_KINDER = None  # phrase -> list of class QIDs or None; registered by fx_exec.Engine
+
+
+def set_kinder(fn) -> None:
+    global _KINDER
+    _KINDER = fn
+
+
+def class_def(cls: str) -> dict:
+    """The class definition of a hand-table class or of a resolved kind (KeyError for neither)."""
+    return CLASSES[cls] if cls in CLASSES else KINDS[cls]
+
+
+def _or_parts(phrase: str) -> list[list[str]]:
+    """'nut or seed butter' -> [["nut butter", "seed butter"], ["nut", "seed butter"]]; no 'or' -> [[phrase]]."""
+    parts = [p for p in re.split(r"\s+(?:and/)?or\s+", phrase) if p]
+    if len(parts) < 2:
+        return [[phrase]]
+    out = []
+    last = parts[-1].split(" ", 1)
+    if len(last) == 2 and all(" " not in p for p in parts[:-1]):  # shared head noun: "nut or seed butter"
+        out.append([p + " " + last[1] for p in parts[:-1]] + [parts[-1]])
+    out.append(parts)
+    return out
+
+
+def _part_def(part: str) -> dict | None:
+    c = _class_of(part)
+    if c:
+        d = CLASSES[c]
+        return d if set(d) <= PLAIN_DEF else None
+    if part in KIND_STOP:
+        return None
+    qids = _KINDER(part)
+    return {"p31": list(qids), "sub": True} if qids else None
+
+
+def _dyn_class(phrase: str) -> str | None:
+    """Key of KINDS for a phrase resolved by the registered resolver (a union for 'X or Y'), else None."""
+    if _KINDER is None or not phrase or phrase in KIND_STOP:
+        return None
+    if phrase in KINDS:
+        return phrase
+    for parts in _or_parts(phrase):
+        defs = [_part_def(p) for p in parts]
+        if all(defs):
+            qids = sorted({q for d in defs for q in d["p31"]})
+            sub = any(d.get("sub") for d in defs)
+            KINDS[phrase] = {"p31": qids, "sub": sub, "dyn": True, "parts": parts}
+            return phrase
+    return None
+
+
+def _kind_of(phrase: str) -> str | None:
+    """Hand class or resolved kind of a phrase; 'type of', filler adjectives and plurals are tolerated."""
+    c = _class_of(phrase)
+    if c:
+        return c
+    p = TYPE_OF.sub("", phrase)
+    s = TYPE_OF.sub("", FILLER.sub("", p))
+    if s != p and _class_of(s):
+        return _class_of(s)
+    for cand in dict.fromkeys((p, s)):
+        k = _dyn_class(cand)
+        if k is None and cand.endswith("s") and " or " not in cand:
+            k = _dyn_class(cand[:-1])
+        if k:
+            return k
+    return None
+
+
+def _thing_kind(words: str) -> dict | None:
+    """Last resort for the THING: continent / demonym (hand table) prefix + kind, then the bare kind."""
+    w = FILLER.sub("", words)
+    k, rest = _strip_prefix(w, DATA["continent_adj"])
+    if k and _kind_of(rest):
+        return {"cls": _kind_of(rest), "filters": [{"k": "place", "qid": DATA["continent_adj"][k], "mode": "in"}]}
+    k, rest = _strip_prefix(w, DATA["demonyms"])
+    if k and _kind_of(rest):
+        return {"cls": _kind_of(rest), "filters": [{"k": "place", "name": DATA["demonyms"][k], "mode": "from"}]}
+    c = _kind_of(words)
+    return {"cls": c, "filters": []} if c else None  # no guessed demonyms here ("Batman villain", "human hormone")
+
+
 def parse_thing(thing: str, hints: list[dict]) -> dict | None:
     """Head noun -> {cls, filters}; prefixes (demonym, continent adjective, league, creator, franchise) become
     filters. None when the remaining head noun is not a known class."""
@@ -129,7 +224,7 @@ def parse_thing(thing: str, hints: list[dict]) -> dict | None:
     if k and _class_of(rest):
         cls = _class_of(rest)
         return {"cls": cls, "filters": [{"k": "place", "name": DATA["demonyms"][k], "mode": "from"}]}
-    return _thing_v2(words)
+    return _thing_v2(words) or _thing_kind(words)
 
 
 MEMBER_HEAD = re.compile(r"^(?:current |full )?members?(?: (?:states?|countr(?:y|ies)|nations?))?$")
@@ -270,7 +365,7 @@ def _clauses(rest: str, cls: str) -> tuple[list[dict], str]:
     if cls in ("character", "fictional character", "superhero"):
         eat(r"\b(?:from|in|of) (?:the )?([A-Z].*)$", lambda m: {"k": "rel", "props": ["P1441", "P1080", "P361"],
                                                                "name": m.group(1).strip(" .")})
-    eat(r"\b(?:in|from|of|on) " + PLACE, lambda m: _in_name(m.group(1), cls))
+    eat(r"\b(in|from|of|on) " + PLACE, lambda m: _in_name(m.group(2), cls, m.group(1)))
     return f, re.sub(r"\s+", " ", r).strip(" ,.")
 
 
@@ -383,8 +478,9 @@ def _time_rule(m: re.Match, cls: str | None = None) -> dict | None:
     return {"k": "time", "props": props, "lo": lo, "hi": hi}
 
 
-def _in_name(name: str, cls: str) -> dict:
-    """'in X' / 'from X': a place, a league or an organisation, decided by fx_exec when resolving."""
+def _in_name(name: str, cls: str, prep: str = "in") -> dict:
+    """'in X' / 'from X': a place, a league or an organisation, decided by fx_exec when resolving.
+    'from X' after a type-of class (a dish, a sport, a resolved kind) is the origin (P495), like a demonym."""
     name = re.sub(r"^the ", "", name)
     k = _key(name)
     if k in DATA["leagues"]:
@@ -393,7 +489,8 @@ def _in_name(name: str, cls: str) -> dict:
         return {"k": "rel", "props": ["P463"], "name": DATA["orgs"][k]}
     if cls in ("character", "fictional character", "superhero"):
         return {"k": "rel", "props": ["P1441", "P1080", "P361"], "name": name}
-    return {"k": "place", "name": name, "mode": "from" if cls in WORKS or cls in PEOPLE_KEYS else "in"}
+    origin = cls in WORKS or cls in PEOPLE_KEYS or (prep.lower() == "from" and bool(class_def(cls).get("sub")))
+    return {"k": "place", "name": name, "mode": "from" if origin else "in"}
 
 
 # --------------------------------------------------------------------------------------------- entry point
@@ -450,7 +547,9 @@ def _parse_fact(text: str) -> dict | None:
     if re.search(r"(?i)\b(?:former|no longer|defunct|historical|ancient)\b", main) and \
             not re.search(r"(?i)current or former|or former", main):
         filters.append({"k": "status", "prop": "P576", "present": True})
-    cdef = CLASSES[th["cls"]]
+    cdef = class_def(th["cls"])
+    if cdef.get("dyn") and any(x["k"] == "status" for x in filters):
+        return None  # "historical document", "ancient civilization": the adjective is no P576 fact of a kind
     if cdef.get("needs_rel") and not any(x["k"] == "rel" for x in filters):
         return None
     if cdef.get("needs_place") and not any(x["k"] == "place" for x in filters):

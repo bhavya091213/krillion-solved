@@ -45,8 +45,9 @@ def engine() -> Engine:
 
 
 def _query(text: str) -> tuple[dict | None, Result | None]:
+    eng = engine()  # first: it registers the label-backed helpers parse_fact uses (case restoration, kinds)
     q = parse_fact(text)
-    return q, (engine().run(q) if q else None)
+    return q, (eng.run(q) if q else None)
 
 
 def fact_candidates(text: str, max_terms: int = 5000, views: dict[str, float] | None = None) -> list[tuple]:

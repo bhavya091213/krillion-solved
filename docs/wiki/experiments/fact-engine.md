@@ -160,7 +160,13 @@ continent adjective "European country", league "NBA team", creator / franchise "
 "Harry Potter character"), then reads the clauses after it. **Anything left unexplained (a relative clause, a
 modifier) returns None**; so do spelling / word prompts. The table overrides the `find_class` senses the
 wikidata page flagged (city -> city not "big city", song / character -> not "part of a work", person nouns -> Q5).
-There is no `find_class` fallback: a head noun outside the table gives no query (conservative by design).
+There is no `find_class` fallback. A head noun outside the table goes, as a last resort, to the kind resolver
+(2026-12-21, `fx_parse._thing_kind` + `fx_exec.Engine.kind_qids`): the phrase ("noodle dish", "type of noodle",
+"common sports injury" with filler adjectives dropped, "cat or dog breed" as a union, "nut or seed butter" as
+"nut butter" + "seed butter") is looked up by label / alias; candidates must be classes (a P279 parent), not taxa,
+and an alias match must keep the head noun; exact label first, then the largest class; refused below 15 or above
+1,500 rows. Continent / demonym prefixes work with resolved kinds ("Japanese noodle dish"), and "a dish from
+Vietnam" after a type-of class is the origin (P495). Tests: `test_fx_kinds.py`.
 
 | pattern | what it reads | Wikidata |
 |---|---|---|

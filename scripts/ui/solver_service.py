@@ -14,6 +14,7 @@ No generative language model is used: the engine is the points6 tree / embedding
 from __future__ import annotations
 
 import copy
+import os
 import logging
 import re
 import sys
@@ -70,6 +71,9 @@ class RealEngine:
     def __init__(self) -> None:
         if str(LIVE_DIR) not in sys.path:
             sys.path.insert(0, str(LIVE_DIR))
+        # hand-typed questions benefit from the wider kind lookup ("type of noodle"); the evaluated solve.py
+        # path keeps it off until points6 is refitted on it (fx_exec.kinds_enabled)
+        os.environ.setdefault("KRILLION_FACT_KINDS", "1")
         import points5_adaptive_play as AP5
         import points5_rulefirst as RF
         from points6_solve import Scorer6

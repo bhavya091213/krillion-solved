@@ -15,6 +15,8 @@ by expected value. Default --policy krillion is unchanged.
 --policy points2: the points policy plus prompt rules checked in code and a safe last try
 (points2_policy.py); writes <name>.points2.guesses.json.
 --policy points3 --adaptive src: also writes <out stem>.adaptive.npz for play.py --adaptive (adaptive guessing).
+--policy pop --replies <replies of an earlier play>: replay ordered by the day's answer-popularity list
+(pop_solve.py); writes <name>.pop.guesses.json. Not a first play: the list exists only after a completed game.
 --policy points5 [--history all|dev]: leak-free points5 model with the rule-first cull (points5_solve.py); writes
 <name>.points5.guesses.json and always <name>.points5.adaptive.npz (learned update; --adaptive overrides the mode).
 Nothing here contacts a website.
@@ -41,7 +43,10 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
-    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5", "points6"])
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5", "points6", "pop"])
+    ap.add_argument("--replies", type=Path, nargs="+", default=None,
+                    help="pop only: replies files of the day's earlier plays (play.py output); the newest "
+                         "popularity list in the last file is used, and accepted answers keep their tier")
     ap.add_argument("--utility", default="points",
                     help="points policy: points / kheavy / deep; points3: points (=many, default) / target500 / deep / switch")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
@@ -62,6 +67,18 @@ def main() -> int:
     except (OSError, ValueError, AssertionError) as exc:
         print(f"cannot read prompts from {args.prompts}: expected a list of {{round, text}} ({exc})", file=sys.stderr)
         return 1
+    if args.policy == "pop":  # replay from the day's answer-popularity list (pop_solve.py); needs one earlier play
+        if not args.replies:
+            ap.error("--policy pop needs --replies <replies file of an earlier play of the same day>")
+        import pop_extract
+        import pop_solve
+        pop_path = args.prompts.with_name(args.prompts.stem + ".popularity.json")
+        code = pop_extract.main([str(args.replies[-1]), "--prompts", str(args.prompts), "--out", str(pop_path)])
+        if code:
+            return code
+        out = args.out or args.prompts.with_name(args.prompts.stem + ".pop.guesses.json")
+        return pop_solve.main(["solve", "--prompts", str(args.prompts), "--popularity", str(pop_path),
+                               "--out", str(out), "--tries", str(args.tries), "--known", *map(str, args.replies)])
     if args.policy in ("points5", "points6"):  # own models and history; no Solver needed
         from points5_solve import solve
         if args.policy == "points6":  # points5 + the fact engine (points6_solve.py)

@@ -242,3 +242,9 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   (up to 25 s); now loaded before the browser opens. Also fixed: repeated guesses when rows run
   out, no points5 fallback around the fact step, disambiguation suffixes in typed strings,
   engine model / table mismatch check, adaptive rounds matched by prompt text as well as id.
+- Day 159 replayed signed out with points6 (facts on, v2 table, adaptive, 16 tries): 545, better
+  than 99%. The country ranking round took a deep cut on try 1 from the exact 30-country set
+  (points5: 30 points on try 14; points3: nothing). The other six rounds played as in the
+  points5 replay. Day 159 by solver version: points3 430, points5 490, points6 545. Caveat: the
+  ranking rule was motivated by this day's failure, so this is a check that the fix works, not
+  an independent test; the playing-position prompt still gets no fact query.

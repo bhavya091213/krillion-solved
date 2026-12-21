@@ -28,6 +28,12 @@ from fx_exec import Engine  # noqa: E402
 from fx_index import FX, norm_key, plural_variants  # noqa: E402
 from fx_parse import ORDER, parse_fact, pt_parse  # noqa: E402
 
+try:
+    from fx_parse import v2_patterns  # noqa: E402
+except ImportError:  # an older parser
+    def v2_patterns(q):
+        return []
+
 OUT = ROOT / "data" / "experiments" / "facts"
 UNIT_PTS = np.array([10, 15, 30, 60, 85, 100])  # raw tier 0..5 (plankton .. Krillion)
 TRIES = 16
@@ -92,9 +98,12 @@ def run_prompt(eng: Engine, row: dict) -> dict:
     t0 = time.time()
     q = parse_fact(row["text"])
     rec = {"query": q is not None, "pattern": q["patterns"][0] if q else None,
-           "patterns": q["patterns"] if q else []}
+           "patterns": q["patterns"] if q else [], "v2": v2_patterns(q)}
     res = eng.run(q) if q else None
     rec["resolved"] = res is not None
+    if res is not None:
+        rec["closed"] = bool(getattr(res, "closed", False))
+        rec["info"] = {k: v for k, v in getattr(res, "info", {}).items() if k in ("coverage", "why", "n_base")}
     if res is None:
         rec["sec"] = time.time() - t0
         return rec
@@ -178,10 +187,37 @@ def summarise(recs: list[dict], ref: dict[int, int], ref6: dict[int, int]) -> di
     out["by_pattern"] = {p: block([r for r in res if r["pattern"] == p]) for p in ORDER}
     out["by_pattern_any"] = {p: {"n_query": sum(p in r["patterns"] for r in recs),
                                  "n_resolved": sum(p in r["patterns"] for r in res)} for p in ORDER}
+    v2s = sorted({v for r in recs for v in r.get("v2", [])})
+    out["by_v2"] = {v: {"n_query": sum(v in r.get("v2", []) for r in recs),
+                        "n_resolved": sum(v in r.get("v2", []) for r in res),
+                        **block([r for r in res if v in r.get("v2", [])])} for v in v2s}
+    out["closed_sets"] = closed_table(res)
     fact_unh = [r for r in recs if r["category"] == "fact" and not r.get("resolved")]
     out["unhandled_fact_signatures"] = Counter(r["sig"] for r in fact_unh).most_common(25)
     out["sec_per_resolved"] = float(np.mean([r["sec"] for r in res])) if res else None
     out["sec_max"] = float(np.max([r["sec"] for r in res])) if res else None
+    return out
+
+
+def closed_table(res: list[dict]) -> dict:
+    """How exact the closed sets are: share of the game's accepted answers inside the set (answers covered) and
+    share of the set that the game accepts (precision), per prompt then macro-averaged; also open queries."""
+    def agg(rs: list[dict]) -> dict:
+        if not rs:
+            return {"n": 0}
+        inside = [sum(r["rec_tiers"]) / max(1, sum(r["ans_tiers"])) for r in rs]
+        prec = [r["acc"] / max(1, min(r["n"], CAP)) for r in rs]
+        return {"n": len(rs), "median_terms": float(np.median([r["n"] for r in rs])),
+                "answers_inside_set": float(np.mean(inside)), "answers_inside_min": float(np.min(inside)),
+                "set_accepted": float(np.mean(prec)), "set_accepted_min": float(np.min(prec)),
+                "all_answers_inside_share": float(np.mean([x >= 0.999 for x in inside])),
+                "set_all_accepted_share": float(np.mean([x >= 0.999 for x in prec]))}
+    out = {"closed": agg([r for r in res if r.get("closed")]), "open": agg([r for r in res if not r.get("closed")])}
+    whys = sorted({r.get("info", {}).get("why", "?") for r in res if r.get("closed")})
+    out["closed_by_why"] = {w: agg([r for r in res if r.get("closed") and r.get("info", {}).get("why") == w])
+                            for w in whys}
+    out["closed_by_pattern"] = {p: agg([r for r in res if r.get("closed") and r["pattern"] == p]) for p in ORDER
+                                if any(r.get("closed") and r["pattern"] == p for r in res)}
     return out
 
 

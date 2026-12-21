@@ -71,6 +71,23 @@ def fact_candidates(text: str, max_terms: int = 5000, views: dict[str, float] | 
     return out
 
 
+def fact_query_info(text: str) -> dict | None:
+    """What the engine knows about the prompt's query, or None when there is no query.
+
+    {"pattern", "patterns", "v2" (schema v2 sub-patterns used), "closed" (the result is the exact answer set:
+    small and complete, e.g. members of a band, provinces of a country, a rank; else open), "n_terms", "n_base"
+    (class size before filters), "coverage" ({property: share of class rows that have it}),
+    "all_have_property" (every coverage >= 0.9), "why", "resolved" (False: a name or class was not found)}"""
+    q, res = _query(text)
+    if q is None:
+        return None
+    if res is None:
+        return {"pattern": q["patterns"][0], "patterns": q["patterns"],
+                "v2": sorted({f["v2"] for f in q["filters"] if f.get("v2")}), "closed": False, "n_terms": 0,
+                "resolved": False}
+    return {**res.info, "resolved": True}
+
+
 def fact_alternates(text: str, max_terms: int = 5000) -> list[list[str]]:
     """Per candidate (same order as fact_candidates without views): label, enwiki title, aliases."""
     _, res = _query(text)
@@ -104,6 +121,8 @@ def _decidable(fx: FX, row: int, filters: list[dict]) -> bool:
         elif k == "position":
             if not len(fx.p["P641"].of(row)):
                 return False
+        elif k not in ("capital",):  # schema v2 kinds (count, currency, award, members, parts): never "fail"
+            return False
     return True
 
 

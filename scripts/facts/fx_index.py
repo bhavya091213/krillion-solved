@@ -42,6 +42,25 @@ LIST_PROPS = ["P31", "P279", "P361", "P17", "P30", "P131", "P495", "P27", "P106"
 NUM_PROPS = ["P1082", "P2046", "P2044", "P2142", "P8687"]
 TIME_PROPS = ["P571", "P577", "P576", "P569", "P570"]
 EDGE_PROPS = ["P279", "P131"]
+# schema v2 columns (table_v2): cached only when the source table has them, so a v1 table still builds
+V2_LIST_PROPS = ["P527", "P150", "P47", "P38", "P1622", "P206", "P39", "P1344", "P272", "P400", "P449", "P264",
+                 "P171"]
+V2_NUM_PROPS = ["P2048", "P2043", "P2067"]
+STR_PROPS = ["P1549"]  # demonyms (English strings); P1843 common names go into the key index only
+
+
+def table_columns(table_dir: Path = TABLE_DIR) -> set[str]:
+    names = _shard_names(table_dir, 1)
+    return set(pq.read_schema(table_dir / f"{names[0]}.parquet").names) if names else set()
+
+
+def cached_props(cache_dir: Path = CACHE_DIR) -> tuple[list[str], list[str], list[str]]:
+    """(list props, number / time props, string props) present in the cached ent files of cache_dir."""
+    fs = sorted(cache_dir.glob("ent-*.parquet"))
+    names = set(pq.read_schema(fs[0]).names) if fs else set()
+    return ([p for p in LIST_PROPS + V2_LIST_PROPS if p in names],
+            [p for p in NUM_PROPS + V2_NUM_PROPS + TIME_PROPS if p in names],
+            [p for p in STR_PROPS if p in names])
 
 
 def _shard_names(table_dir: Path, max_shards: int | None = None) -> list[str]:
@@ -82,6 +101,21 @@ def _keys(ent: pa.Table) -> pa.Table:
     return pa.table({"key": pa.array(ks, pa.string()), "qid": pa.array(qs, pa.uint32())})
 
 
+def _common_name_keys(ent: pa.Table, have: pa.Table) -> pa.Table:
+    """Keys of the P1843 English common names that are not already a key of the same item."""
+    d = ent.select(["qid", "P1843"]).to_pydict()
+    old = set(zip(have["key"].to_pylist(), have["qid"].to_pylist()))
+    ks, qs = [], []
+    for q, names in zip(d["qid"], d["P1843"]):
+        for s in names or ():
+            k = norm_key(s) if s else ""
+            if k and (k, q) not in old:
+                old.add((k, q))
+                ks.append(k)
+                qs.append(q)
+    return pa.table({"key": pa.array(ks, pa.string()), "qid": pa.array(qs, pa.uint32())})
+
+
 def build_shard(name: str, table_dir: Path = TABLE_DIR, cache_dir: Path = CACHE_DIR) -> bool:
     """Refresh the cache files of one shard; True when something was rebuilt."""
     num = name.split("-")[1]
@@ -89,7 +123,9 @@ def build_shard(name: str, table_dir: Path = TABLE_DIR, cache_dir: Path = CACHE_
     ent_p, edge_p, key_p = (cache_dir / f"{k}-{num}.parquet" for k in ("ent", "edge", "keys"))
     if _fresh(ent_p, src) and _fresh(edge_p, src) and _fresh(key_p, src):
         return False
-    cols = ["qid", "label", "aliases", "enwiki", "n_sitelinks"] + LIST_PROPS + NUM_PROPS + TIME_PROPS
+    have = set(pq.read_schema(src).names)
+    extra = [p for p in V2_LIST_PROPS + V2_NUM_PROPS + STR_PROPS + ["P1843"] if p in have]
+    cols = ["qid", "label", "aliases", "enwiki", "n_sitelinks"] + LIST_PROPS + NUM_PROPS + TIME_PROPS + extra
     t = pq.read_table(src, columns=cols)
     edges = [_edges(t, p) for p in EDGE_PROPS]
     if aux.exists():
@@ -99,8 +135,12 @@ def build_shard(name: str, table_dir: Path = TABLE_DIR, cache_dir: Path = CACHE_
     ent = t.filter(pc.greater_equal(t["n_sitelinks"], 1))
     alt = pc.list_slice(ent["aliases"].combine_chunks(), 0, 4)
     ent = ent.drop(["aliases"]).append_column("alt", alt)
+    keys = _keys(ent)
+    if "P1843" in ent.column_names:  # English common names (v2): name keys only, not display strings
+        keys = pa.concat_tables([keys, _common_name_keys(ent, keys)])
+        ent = ent.drop(["P1843"])
     _write(ent, ent_p)
-    _write(_keys(ent), key_p)
+    _write(keys, key_p)
     return True
 
 

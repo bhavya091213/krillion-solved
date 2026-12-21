@@ -37,7 +37,7 @@ import pyarrow.parquet as pq
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from fx_index import (CACHE_DIR, EDGE_PROPS, FX, LIST_PROPS, NUM_PROPS, TABLE_DIR, TIME_PROPS,  # noqa: E402
-                      _shard_names, norm_key)
+                      _shard_names, cached_props, norm_key)
 
 SEP = "\x1f"
 
@@ -75,8 +75,10 @@ def build(max_shards: int | None = None, table_dir: Path = TABLE_DIR, cache_dir:
     tmp = d.with_name(d.name + ".tmp")
     tmp.mkdir(parents=True, exist_ok=True)
     acc: dict[str, list] = {k: [] for k in ["qid", "sl", "label", "enwiki", "alt", "kh", "kq", "edge"]}
-    lst = {p: ([], [], []) for p in LIST_PROPS}  # rows, lens, vals
-    num = {p: [] for p in NUM_PROPS + TIME_PROPS}
+    list_props, num_props, str_props = cached_props(cache_dir)  # v2 columns only when the cache has them
+    lst = {p: ([], [], []) for p in list_props}  # rows, lens, vals
+    num = {p: [] for p in num_props}
+    sparse_str = {p: ([], []) for p in str_props}  # rows, joined strings (non-empty rows only)
     base = 0
     for i, n in enumerate(ok):
         ent = pq.read_table(cache_dir / f"ent-{n}.parquet")
@@ -86,15 +88,20 @@ def build(max_shards: int | None = None, table_dir: Path = TABLE_DIR, cache_dir:
         acc["label"].append(_blob(ent["label"].to_pylist()))
         acc["enwiki"].append(_blob(ent["enwiki"].to_pylist()))
         acc["alt"].append(_blob([SEP.join(a) if a else None for a in ent["alt"].to_pylist()]))
-        for p in LIST_PROPS:
+        for p in list_props:
             arr = ent[p].combine_chunks()
             lens = pc.list_value_length(arr).fill_null(0).to_numpy(zero_copy_only=False).astype(np.int64)
             nz = np.flatnonzero(lens)
             lst[p][0].append((nz + base).astype(np.uint32))
             lst[p][1].append(lens[nz])
             lst[p][2].append(pc.list_flatten(arr).to_numpy(zero_copy_only=False).astype(np.uint32))
-        for p in NUM_PROPS + TIME_PROPS:
+        for p in num_props:
             num[p].append(ent[p].to_numpy(zero_copy_only=False).astype(np.float32))
+        for p in str_props:
+            for r, v in enumerate(ent[p].to_pylist()):
+                if v:
+                    sparse_str[p][0].append(r + base)
+                    sparse_str[p][1].append(SEP.join(v))
         del ent
         k = pq.read_table(cache_dir / f"keys-{n}.parquet")
         acc["kh"].append(khash(k["key"].to_pylist()))
@@ -121,7 +128,12 @@ def build(max_shards: int | None = None, table_dir: Path = TABLE_DIR, cache_dir:
         off = off.astype(np.uint32)
         _save(tmp, f"S_{s}.bin", b)
         _save(tmp, f"S_{s}.off", off)
-    for p in LIST_PROPS:
+    for p, (rows, strs) in sparse_str.items():
+        _save(tmp, f"X_{p}.rows", np.asarray(rows, np.uint32))
+        b, off = _blob(strs)
+        _save(tmp, f"S_{p}.bin", b)
+        _save(tmp, f"S_{p}.off", off.astype(np.uint32))
+    for p in list_props:
         rows, lens, vals = (np.concatenate(x) for x in lst.pop(p))
         ptr = np.zeros(len(rows) + 1, np.int64)
         ptr[1:] = np.cumsum(lens)
@@ -134,7 +146,7 @@ def build(max_shards: int | None = None, table_dir: Path = TABLE_DIR, cache_dir:
         _save(tmp, f"L_{p}.rv", vals[o])
         _save(tmp, f"L_{p}.rr", np.repeat(rows, lens)[o])
         del rows, lens, vals, ptr, o
-    for p in NUM_PROPS + TIME_PROPS:
+    for p in num_props:
         x = np.concatenate(num.pop(p))
         nz = np.flatnonzero(~np.isnan(x))
         _save(tmp, f"N_{p}.rows", nz.astype(np.uint32))
@@ -154,7 +166,8 @@ def build(max_shards: int | None = None, table_dir: Path = TABLE_DIR, cache_dir:
         _save(tmp, f"E_{p}.par", pr[msk][o])
         _save(tmp, f"E_{p}.chi", ch[msk][o])
     meta = {"shards": ok, "rows": int(base), "table_dir": str(table_dir), "built": time.strftime("%Y-%m-%d %H:%M"),
-            "build_s": round(time.time() - t0, 1)}
+            "build_s": round(time.time() - t0, 1), "list_props": list_props, "num_props": num_props,
+            "str_props": str_props}
     (tmp / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     if d.exists():  # never delete: move the old copy aside
         d.rename(d.with_name(d.name + f".old{int(time.time())}"))
@@ -291,6 +304,31 @@ class MStr(_Lazy):
         return len(self.off) - 1
 
 
+class SparseStr(_Lazy):
+    """A list<string> column on its non-empty rows only: rows (uint32, sorted) and the joined strings."""
+
+    def __init__(self, d: Path, p: str):
+        self._dir, self._spec = d, {"rows": f"X_{p}.rows"}
+        self.s = MStr(d, p, split=True)
+        self._index: dict[str, np.ndarray] | None = None
+
+    def __getitem__(self, row) -> list[str]:
+        i = int(np.searchsorted(self.rows, np.uint32(int(row))))
+        if i < len(self.rows) and int(self.rows[i]) == int(row):
+            return self.s[i] or []
+        return []
+
+    def rows_named(self, key: str) -> np.ndarray:
+        """Rows with a value whose norm_key equals key (index built on first use)."""
+        if self._index is None:
+            idx: dict[str, list[int]] = {}
+            for i, r in enumerate(np.asarray(self.rows).tolist()):
+                for v in self.s[i] or ():
+                    idx.setdefault(norm_key(v), []).append(r)
+            self._index = {k: np.array(sorted(set(v)), np.int64) for k, v in idx.items()}
+        return self._index.get(key, np.zeros(0, np.int64))
+
+
 class _Edges(_Lazy):
     def __init__(self, d: Path):
         self._dir = d
@@ -309,8 +347,10 @@ class SlimFX(_Lazy, FX):
                       "_kh": "K.h", "_kq": "K.q"}
         n = int(meta["rows"])
         self.labels, self.enwiki, self.alt = MStr(d, "label"), MStr(d, "enwiki"), MStr(d, "alt", split=True)
-        self.p = {p: MCSR(d, p, n) for p in LIST_PROPS}
-        self.num = {p: SparseNum(d, p) for p in NUM_PROPS + TIME_PROPS}
+        # older slim dirs have no prop lists in meta.json: the v1 columns
+        self.p = {p: MCSR(d, p, n) for p in meta.get("list_props", LIST_PROPS)}
+        self.num = {p: SparseNum(d, p) for p in meta.get("num_props", NUM_PROPS + TIME_PROPS)}
+        self.strs = {p: SparseStr(d, p) for p in meta.get("str_props", [])}
         self.edges = _Edges(d)
         self.keys = None  # the Arrow key table of the full index does not exist here: use lookup / row_keys
 
@@ -318,7 +358,8 @@ class SlimFX(_Lazy, FX):
         """Read every array now (arrays are otherwise read on first use); returns seconds."""
         t0 = time.time()
         super().prefetch()
-        for x in (self.edges, self.labels, self.enwiki, self.alt, *self.p.values(), *self.num.values()):
+        for x in (self.edges, self.labels, self.enwiki, self.alt, *self.p.values(), *self.num.values(),
+                  *self.strs.values()):
             x.prefetch()
         return time.time() - t0
 

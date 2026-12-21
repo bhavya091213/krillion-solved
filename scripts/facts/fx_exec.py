@@ -33,6 +33,8 @@ class Result:
     rank: dict = field(default_factory=dict)  # row -> rank within its group (ranking prompts)
     base: np.ndarray | None = None        # class rows before the filters (for fact_filter "fail")
     filters: list = field(default_factory=list)  # resolved filters: (kind, payload)
+    closed: bool = False                  # the query defines the answer set exactly (small and complete)
+    info: dict = field(default_factory=dict)  # pattern, v2 sub-patterns, n_terms, completeness hints
 
 
 class Engine:
@@ -187,6 +189,8 @@ class Engine:
             return self.class_rows("sovereign state")
         if "position" in kinds:
             return None
+        if q["cls"] is None and kinds == {"award"}:
+            return self.award_rows(q["filters"][0]["name"])
         rows = self.class_rows(q["cls"])
         if q["cls"] in ("country", "nation") and "rank" in kinds:
             rows = self.class_rows("sovereign state")
@@ -197,7 +201,13 @@ class Engine:
             return None
         fx = self.fx
         if any(f["k"] == "position" for f in q["filters"]):
-            return self._positions(q)
+            return self._finish(q, self._positions(q))
+        if q["filters"] and q["filters"][0]["k"] in ("members", "parts"):
+            return self._finish(q, self._group_parts(q["filters"][0]))
+        return self._finish(q, self._run(q))
+
+    def _run(self, q: dict) -> Result | None:
+        fx = self.fx
         base = self.base_rows(q)
         if base is None or not len(base):
             return None
@@ -205,21 +215,48 @@ class Engine:
         for f in sorted(q["filters"], key=lambda f: f["k"] == "rank"):
             k = f["k"]
             if k == "place":
-                qid = f.get("qid") or self.place(f["name"])
+                qid = f.get("qid") or (self.demonym_place(f["demonym"]) if f.get("demonym") else self.place(f["name"]))
                 if qid is None:
                     return None
                 rows = self.f_place(rows, int(qid), f["mode"])
                 f = {**f, "qid": int(qid), "coarse": int(qid) in CONTINENTS or int(qid) in REGION_MEMBERS
                      or self._is_country(int(qid))}
             elif k == "rel":
-                ent = self.entity(f["name"], f["props"], f.get("human", False))
-                if ent is None and f.get("alt"):
-                    ent = self.entity(f["alt"], f["props"])
-                if ent is None:
-                    return None
-                hit = np.unique(np.concatenate([fx.p[p].rows_with([ent]) for p in f["props"]]))
+                props = f["props"]
+                if not all(p in fx.p for p in props):
+                    return None  # a v2 property on a v1 table
+                if f.get("qids"):
+                    ents = [int(x) for x in f["qids"]]
+                elif f.get("names"):
+                    ents = [self.place(n) if f.get("place") else self.entity(n, props) for n in f["names"]]
+                    if any(e is None for e in ents):
+                        return None
+                else:
+                    ent = self.entity(f["name"], props, f.get("human", False))
+                    if ent is None and f.get("alt"):
+                        ent = self.entity(f["alt"], props)
+                    if ent is None and f.get("or_props") and all(p in fx.p for p in f["or_props"]):
+                        props = f["or_props"]  # "a Pixar film": the production company
+                        ent = self.entity(f["name"], props)
+                        f = {**f, "props": props, "v2": f.get("v2_alt")}
+                    if ent is None:
+                        return None
+                    ents = [ent]
+                if f.get("first"):  # current value only: preferred-rank values come first (P1622 driving side)
+                    hit = np.unique(np.concatenate([np.flatnonzero(np.isin(fx.p[p].first(), ents)) for p in props]))
+                else:
+                    hit = np.unique(np.concatenate([fx.p[p].rows_with(ents) for p in props]))
+                if "P47" in props:  # symmetric: also the named country's own P47 values
+                    own = [v for e in ents if fx.row(e) is not None for v in fx.p["P47"].of(fx.row(e)).tolist()]
+                    hit = np.union1d(hit, fx.rows_of(own))
                 rows = np.intersect1d(rows, hit)
-                f = {**f, "qid": ent}
+                f = {**f, "qid": ents[0], "qids": ents}
+            elif k in ("count", "currency", "award"):
+                rows = self._v2_filter(rows, f)
+                if rows is None:
+                    return None
+                if k == "award" and getattr(self, "_award_family", 0) == 1 and q.get("cls"):
+                    f = {**f, "closed": True}  # one specific award (no subclasses / instances): an exact list
             elif k == "num":
                 x = fx.num[f["prop"]][rows]
                 with np.errstate(invalid="ignore"):
@@ -267,6 +304,139 @@ class Engine:
         rows = np.intersect1d(pos, fx.p["P641"].rows_with([srow]))
         rows = rows[np.argsort(-fx.sitelinks[rows], kind="stable")]
         return Result(rows=rows, base=pos, filters=[{"k": "position", "qid": srow}])
+
+
+    # ------------------------------------------------------------------ schema v2 patterns
+    def demonym_place(self, word: str) -> int | None:
+        """The current country whose P1549 demonym is word (most sitelinks); None on a v1 table."""
+        strs = getattr(self.fx, "strs", {})
+        if "P1549" not in strs:
+            return None
+        named = strs["P1549"].rows_named(_nk(word))
+        rows = np.intersect1d(named, self.class_rows("sovereign state"))  # Egypt before Medieval Egypt
+        if not len(rows):
+            rows = np.intersect1d(named, self.countries())
+        if not len(rows):
+            return None
+        return int(self.fx.qid[rows[np.argmax(self.fx.sitelinks[rows])]])
+
+    def award_rows(self, name: str) -> np.ndarray | None:
+        """Rows with P166 = the award, a subclass of it or an instance of it (an award family)."""
+        fx = self.fx
+        ent = self.entity(name, ["P166"])
+        if ent is None:
+            return None
+        fam = fx.descendants([ent])
+        fam |= set(fx.qid[fx.p["P31"].rows_with(fam)].tolist())
+        self._award_family = len(fam)
+        return fx.p["P166"].rows_with(fam)
+
+    def _v2_filter(self, rows: np.ndarray, f: dict) -> np.ndarray | None:
+        fx, k = self.fx, f["k"]
+        if k == "award":
+            a = self.award_rows(f["name"])
+            return None if a is None else np.intersect1d(rows, a)
+        if k == "count":
+            if f["prop"] not in fx.p:
+                return None
+            cq = set(fx.qid[self.countries()].tolist())
+            n = np.array([sum(int(v) in cq for v in fx.p[f["prop"]].of(r)) for r in rows], np.int64)
+            ops = {">": n > f["value"], ">=": n >= f["value"], "<": n < f["value"], "==": n == f["value"]}
+            return rows[ops[f["op"]] & (n > 0)]
+        if k == "currency":
+            if "P38" not in fx.p:
+                return None
+            vals = np.unique(np.concatenate([fx.p["P38"].of(r) for r in rows] or [np.zeros(0, np.int64)]))
+            word = _nk(f["word"])
+            want = [int(q) for q, r in zip(vals.tolist(), (fx.row(int(v)) for v in vals))
+                    if r is not None and re.search(rf"\b{re.escape(word)}\b", _nk(fx.labels[r] or ""))]
+            if not want:
+                return None
+            return np.intersect1d(rows, fx.p["P38"].rows_with(want))
+        return None
+
+    def _group_parts(self, f: dict) -> Result | None:
+        fx = self.fx
+        if f["k"] == "members":
+            has527 = "P527" in fx.p
+            best = None
+            for r in fx.by_name(f["name"])[:12]:
+                q = int(fx.qid[r])
+                n = (len(fx.p["P527"].of(r)) if has527 else 0) + len(fx.p["P463"].rows_with([q]))
+                if n and (best is None or (n, fx.sitelinks[r]) > best[:2]):
+                    best = (n, int(fx.sitelinks[r]), r)
+            if best is None:
+                return None
+            g = best[2]
+            p527 = fx.rows_of(fx.p["P527"].of(g)) if has527 else np.zeros(0, np.int64)
+            p463 = fx.p["P463"].rows_with([int(fx.qid[g])])
+            rows = np.union1d(p527, p463)
+            info = {"group": int(fx.qid[g]), "n_P527": int(len(p527)), "n_P463": int(len(p463))}
+        else:
+            if "P150" not in fx.p:
+                return None
+            q = self.place(f["name"]) or self.entity(f["name"], ["P150"])
+            r = None if q is None else fx.row(q)
+            if r is None:
+                return None
+            parts = fx.rows_of(fx.p["P150"].of(r))
+            keep = [p for p in parts.tolist() if any(
+                f["word"] in _nk(fx.labels[c] or "").split()
+                for c in (fx.row(int(v)) for v in fx.p["P31"].of(p)) if c is not None)]
+            rows = np.array(sorted(keep), np.int64)
+            info = {"place": int(q), "n_P150": int(len(parts))}
+        if not len(rows):
+            return None
+        rows = rows[np.argsort(-fx.sitelinks[rows], kind="stable")]
+        return Result(rows=rows, base=rows, filters=[{**f, **info}])
+
+    def _has(self, p: str, rows: np.ndarray) -> np.ndarray:
+        fx = self.fx
+        if p in fx.num:
+            return ~np.isnan(fx.num[p][rows])
+        c = fx.p[p]
+        if hasattr(c, "nz"):
+            return np.isin(rows, np.asarray(c.nz))
+        return (c.ptr[rows + 1] - c.ptr[rows]) > 0
+
+    def _finish(self, q: dict, res: Result | None) -> Result | None:
+        """Mark the result closed or open and attach completeness hints."""
+        if res is None:
+            return None
+        base = res.base if res.base is not None else res.rows
+        cov = {}
+        for f in res.filters:
+            k = f["k"]
+            props = (f.get("props") if k == "rel" else [f["prop"]] if k in ("num", "num_ref", "rank", "count")
+                     else f["props"] if k == "time" else ["P38"] if k == "currency" else ["P166"] if k == "award"
+                     else (["P17", "P30"] if f.get("mode") == "in" else ["P495", "P27", "P17"]) if k == "place"
+                     else [])
+            props = [p for p in props or [] if p in self.fx.num or p in self.fx.p]
+            if props and len(base):
+                m = np.zeros(len(base), bool)
+                for p in props:
+                    m |= self._has(p, base)
+                cov["+".join(props)] = round(float(m.mean()), 3)
+        complete = bool(cov) and min(cov.values()) >= 0.9
+        n = int(len(res.rows))
+        intrinsic = any(f.get("closed") for f in res.filters) or any(f["k"] == "rank" for f in res.filters)
+        bare_closed = not res.filters and q.get("cls") in DATA.get("closed_classes", [])
+        small_complete = len(base) <= 600 and complete and q.get("cls") in DATA.get("closed_classes", [])
+        res.closed = bool(n and n <= 300 and (intrinsic or bare_closed or small_complete))
+        res.info = {"pattern": q["patterns"][0], "patterns": q["patterns"],
+                    "v2": sorted({f["v2"] for f in q["filters"] if f.get("v2")}), "closed": res.closed,
+                    "n_terms": n, "n_base": int(len(base)), "coverage": cov, "all_have_property": complete,
+                    "why": "intrinsic" if intrinsic else "closed class" if bare_closed else
+                    "small complete class" if small_complete else "open"}
+        for f in res.filters:
+            for key in ("n_P527", "n_P463", "n_P150"):
+                if key in f:
+                    res.info[key] = f[key]
+        return res
+
+
+def _nk(s: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", s.lower().replace(".", "")).split())
 
 
 def _alias(f: np.ndarray) -> np.ndarray:

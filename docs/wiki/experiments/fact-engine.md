@@ -4,9 +4,112 @@ Agent: Opus, 2026-12-21. No language model of any kind: hand-written regexes, a 
 the compact Wikidata table ([wikidata](wikidata.md)). DEV prompts only (`split.json` `dev_folds`, 1,274); the locked
 test ids, `data/fresh/` and `data/live/day-15*` are never read. Answers are used only to score the engine's
 output. **All numbers are with the table at 68.5% complete** (191 shards, 18.0M items with >= 1 sitelink), unless
-marked 46.5% (first 95 shards).
+marked 46.5% (first 95 shards). The section right below is the later update on the complete v2 table.
 
-## Bottom line
+## Update: schema v2 table complete, new patterns, closed sets (2026-12-21)
+
+Same rules (no language model, dev prompts only, answers only to score). Table: `table_v2` complete (211 shards,
+`progress.json` done), cache `D:\Data\krillion-solved\wikidata\cache\facts_v2\` (per-shard Parquet + `slim\n00211`,
+the v1 cache `cache\facts\` is untouched). Peak memory of a full measurement run 3.6 GB; 0.6 s per resolved prompt
+(max 6.8 s).
+
+### Before / after (dev, 1,274 prompts)
+
+| run | table | parser | queries | resolved | fact patterns resolved | precision | rare+ recall | model 16 (acc / pts) | engine mid first | engine obscure first | dev-wide gain (obscure) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| before | v1, 263 shards (79%) | old | 194 | 174 | 144 | 0.71 | 0.09 | 0.65 / 42.3 | 0.87 / 50.3 | 0.80 / 56.4 | +1.59 |
+| table only | v2 complete | old | 194 | 180 | 150 | 0.71 | 0.11 | 0.65 / 42.3 | 0.85 / 49.1 | 0.79 / 56.3 | +1.65 |
+| after | v2 complete | new | **221** | **211** | **180** | 0.72 | 0.14 | 0.64 / 41.9 | 0.87 / 50.9 | 0.79 / 57.9 | **+2.26** |
+
+Precision / recall / 16-try columns are over each run's resolved fact-pattern prompts (not the same prompts across
+rows). "dev-wide gain" = sum over resolved fact prompts of (engine points - model points) / 1,274: the points per
+average dev round the engine adds if it replaced the model on exactly the prompts it answers (obscure order; mid
+order +0.91 -> +0.80 -> +1.28). Split of the gain on the prompts that became resolved:
+
+- **more complete table**: 6 prompts (model 0.50 / 42.5, engine mid 1.00 / 58.3, obscure 1.00 / 76.7);
+- **new patterns**: 30 prompts (model 0.63 / 39.7 with 11 empty rounds; engine mid 0.93 / 60.0, obscure 0.83 /
+  65.7). No prompt resolved before is lost. Rare+ recall on resolved prompts grows 0.09 -> 0.14 mostly from the
+  table.
+
+### New patterns (dev queries / resolved on the complete v2 table)
+
+| sub-pattern (`v2` in the query) | primary pattern | reads | Wikidata | dev q / res | closed |
+|---|---|---|---|---|---|
+| border | d_relation | "borders X or Y", "shares a (land / maritime) border with X" | P47 both directions | 4 / 4 | yes |
+| border_count | b_number | "borders more than five other countries" | number of P47 values that are current countries | 2 / 2 | no |
+| drive | d_relation | "drives on the left / right" | first (preferred) P1622 value | 1 / 1 | no |
+| coast | d_relation | "with a Mediterranean coastline", "coastline on the Indian Ocean" | P206 (`waters` table) | 2 / 2 | no |
+| currency | d_relation | "uses the dollar" | P38 values whose label contains the word | 1 / 1 | no |
+| members | d_relation | "a member of the Beatles / Avengers" | P527 of the group + items with P463 = group | 3 / 3 | yes |
+| parts | a_location | "a province of Canada", "a state of Germany" | P150 of the place, kept when a P31 class label has the head noun | 1 / 0 | yes |
+| office | d_relation | "a US president" (`offices` table) | humans with P39 = the office | 1 / 1 | yes |
+| award | d_relation | "a movie that won the Best Picture Oscar", "a Grammy Album of the Year winner" | P166 in the award, its subclasses and instances | 2 / 2 | yes for one award with a class |
+| network | d_relation | "an HBO show", "a Disney Channel, Nickelodeon or Cartoon Network show" | P449 (`networks` table) | 5 / 5 | no |
+| platform | d_relation | "a Nintendo Wii game" | P400 (`platforms` table) | 1 / 1 | no |
+| studio | d_relation | "a Pixar / Studio Ghibli / DreamWorks Animation film" when no person has the name | P272 | 4 / 4 | no |
+| participant | d_relation | "an athlete who competed at the 2024 Summer Olympics" (people classes only) | P1344 | 1 / 1 | no |
+| demonym | e_origin | demonym outside the hand table + known class | P1549 of a sovereign state | 0 / 0 | no |
+
+Also new on any table: class "landlocked country" (P31 Q123480), number ranges ("with 1-10 million people"),
+"within city limits", "current national capital city in X". Turned off after measuring: "a team that played in the
+2026 FIFA World Cup" (Wikidata lists national football teams, precision 0.04) and "a former republic of the Soviet
+Union" (P150 holds SSR items, the game accepts modern country names, precision 0.12). Still unhandled although
+the property exists: hosts of events, "a K-pop group", "a country with a coastline" (bare), sizes of animals (P2043 /
+P2048 / P2067 are sparse on taxa and elements' masses are in daltons, which the extractor drops).
+
+P1549 vs the hand demonym table: 61 of 65 agree (sovereign states first), 1 differs (dutch -> Kingdom of the
+Netherlands instead of Netherlands), 3 have no P1549 country. The hand table stays first; P1549 is only the fallback.
+
+### Closed or open (`fact_query_info`)
+
+`api.fact_query_info(text)` -> `{pattern, patterns, v2, closed, n_terms, n_base, coverage {property: share of the
+class rows that have it}, all_have_property, why, resolved}` (None without a query). A result is **closed** when it
+has at most 300 terms and is defined exactly: members of a group, parts of a place, office holders, the neighbours
+of a country, a single award with a class, a rank, or a bare class in `closed_classes` (US state, planet, chemical
+element, landlocked country, ...). Everything else is open. `fact_candidates` / `fact_filter` / `fact_alternates`
+are unchanged (new kinds never give "fail").
+
+How exact the sets are on the complete table (per prompt, macro mean; "inside" = share of the game's answers whose
+key is a name of a set member, "accepted" = share of the set's terms that are accepted answers):
+
+| | prompts | median terms | answers inside (min) | all answers inside | set accepted (min) | whole set accepted |
+|---|---|---|---|---|---|---|
+| closed | 11 | 45 | **0.91** (0.50) | 64% of prompts | **0.89** (0.52) | 36% |
+| closed: intrinsic | 9 | 21 | 0.88 (0.50) | 56% | 0.87 (0.52) | 33% |
+| closed: closed class | 2 | 49 | 1.00 | 100% | 0.97 (0.94) | 50% |
+| open | 200 | 69 | 0.43 (0.00) | 7% | 0.63 (0.00) | 17% |
+
+So a closed set holds ~90% of the accepted answers on average but less than all of them in a third of the prompts
+(name variants the table lacks, e.g. a nickname, and lists that go beyond the definition). Culling history candidates
+outside a closed set would remove real answers in those prompts; a soft down-weight, not a cull, looks safer. n = 11
+is small: decide on the next fresh games.
+
+### Unit and driving-side checks (complete v2 table)
+
+Q253276 = "mile", Q482798 = "yard", Q93318 = "nautical mile" (labels in the table): the extractor's conversions are
+right. P1622 values on current countries are Q14565199 "right" (Right (direction), 155 countries) and **Q11920728
+"left" (Left (direction), 63 countries, e.g. India, Thailand, New Zealand)**; the item Q13196750 is not used. Countries
+that changed sides keep the old value at normal rank (Argentina has "left" too), hence "first value only".
+
+### Rebuild on a newer table (no code change)
+
+    set WD_TABLE_DIR=D:\Data\krillion-solved\wikidata\table_v2
+    set FX_CACHE_DIR=D:\Data\krillion-solved\wikidata\cache\facts_v2
+    .venv\Scripts\python.exe scripts\facts\fx_index.py build        # v2 columns are cached when the table has them
+    .venv\Scripts\python.exe scripts\facts\fx_slim.py build         # ~2 min; meta.json lists the cached properties
+    .venv\Scripts\python.exe scripts\facts\measure.py --tag v2full_new
+    .venv\Scripts\python.exe scripts\facts\report.py compare v1s263_old v2full_old v2full_new
+
+On a v1 table every v2 pattern returns no result (the property is not in the index), so nothing breaks. The
+points6 engine model must be refitted after switching the solver to the v2 cache (see points6-facts.md).
+
+### Still unhandled (fact prompts without a resolved query, complete v2 table)
+
+property: clause 59, property (keyword) 59, property: modifier 32, place: demonym 19 (unknown head noun), place:
+name 17, status 12, number (streams, votes, copies) 9, era 5, award 4 (Grand Slam, golf majors, chess and boxing
+champions: no single award item), membership 8, event 4. Most are free-text properties not in Wikidata.
+
+## Bottom line (first version, v1 table at 68.5%)
 
 - The parser returns a query for **194 / 1,274 dev prompts (15%)**; 158 resolve against the table (36 fail
   because a named entity or class item is not in the processed 68% yet, or a name is not understood).

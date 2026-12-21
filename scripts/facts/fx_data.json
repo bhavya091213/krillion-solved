@@ -905,6 +905,22 @@
    "occ": [
     13474373
    ]
+  },
+  "landlocked country": {
+   "p31": [
+    123480
+   ],
+   "current": true
+  },
+  "show": {
+   "p31": [
+    5398426
+   ]
+  },
+  "original series": {
+   "p31": [
+    5398426
+   ]
   }
  },
  "places": {
@@ -1269,6 +1285,174 @@
   "opec": 7795,
   "asean": 7768,
   "commonwealth of nations": 7785,
-  "african union": 7159
- }
+  "african union": 7159,
+  "president of the united states": 11696,
+  "academy award for best picture": 102427,
+  "mediterranean sea": 4918,
+  "indian ocean": 1239
+ },
+ "_doc_v2": "v2 tables (schema v2 properties): closed_classes = bare classes whose member set is small and complete; drive_side P1622 values; waters P206 names; networks P449, platforms P400, studios P272, awards P166, offices P39 (phrase -> item name, resolved against the table); region_words = head nouns of P150 parts",
+ "closed_classes": [
+  "us state",
+  "u s state",
+  "american state",
+  "planet",
+  "chemical element",
+  "element",
+  "landlocked country",
+  "sovereign state",
+  "country"
+ ],
+ "drive_side": {
+  "left": [
+   13196750,
+   11920728
+  ],
+  "right": [
+   14565199
+  ]
+ },
+ "waters": {
+  "mediterranean": "Mediterranean Sea",
+  "mediterranean sea": "Mediterranean Sea",
+  "indian ocean": "Indian Ocean",
+  "atlantic": "Atlantic Ocean",
+  "atlantic ocean": "Atlantic Ocean",
+  "pacific": "Pacific Ocean",
+  "pacific ocean": "Pacific Ocean",
+  "arctic ocean": "Arctic Ocean",
+  "caribbean": "Caribbean Sea",
+  "caribbean sea": "Caribbean Sea",
+  "baltic": "Baltic Sea",
+  "baltic sea": "Baltic Sea",
+  "black sea": "Black Sea",
+  "north sea": "North Sea",
+  "red sea": "Red Sea",
+  "caspian": "Caspian Sea",
+  "caspian sea": "Caspian Sea",
+  "persian gulf": "Persian Gulf",
+  "south china sea": "South China Sea",
+  "gulf of mexico": "Gulf of Mexico"
+ },
+ "networks": {
+  "hbo": "HBO",
+  "netflix": "Netflix",
+  "netflix original": "Netflix",
+  "cartoon network": "Cartoon Network",
+  "disney channel": "Disney Channel",
+  "nickelodeon": "Nickelodeon",
+  "nbc": "NBC",
+  "cbs": "CBS",
+  "abc": "American Broadcasting Company",
+  "fox": "Fox Broadcasting Company",
+  "amc": "AMC",
+  "hulu": "Hulu",
+  "pbs": "PBS",
+  "mtv": "MTV",
+  "comedy central": "Comedy Central",
+  "fx": "FX",
+  "showtime": "Showtime",
+  "prime video": "Amazon Prime Video",
+  "amazon prime video": "Amazon Prime Video",
+  "apple tv": "Apple TV+",
+  "apple tv+": "Apple TV+",
+  "disney+": "Disney+",
+  "disney plus": "Disney+",
+  "adult swim": "Adult Swim",
+  "the cw": "The CW",
+  "cw": "The CW",
+  "bbc one": "BBC One"
+ },
+ "platforms": {
+  "wii": "Wii",
+  "nintendo wii": "Wii",
+  "wii u": "Wii U",
+  "nintendo switch": "Nintendo Switch",
+  "switch": "Nintendo Switch",
+  "nintendo 64": "Nintendo 64",
+  "n64": "Nintendo 64",
+  "gamecube": "GameCube",
+  "nintendo gamecube": "GameCube",
+  "nintendo ds": "Nintendo DS",
+  "nintendo 3ds": "Nintendo 3DS",
+  "game boy": "Game Boy",
+  "game boy advance": "Game Boy Advance",
+  "playstation": "PlayStation",
+  "ps1": "PlayStation",
+  "playstation 2": "PlayStation 2",
+  "ps2": "PlayStation 2",
+  "playstation 3": "PlayStation 3",
+  "ps3": "PlayStation 3",
+  "playstation 4": "PlayStation 4",
+  "ps4": "PlayStation 4",
+  "playstation 5": "PlayStation 5",
+  "ps5": "PlayStation 5",
+  "xbox": "Xbox",
+  "xbox 360": "Xbox 360",
+  "xbox one": "Xbox One",
+  "nes": "Nintendo Entertainment System",
+  "snes": "Super Nintendo Entertainment System",
+  "super nintendo": "Super Nintendo Entertainment System",
+  "sega genesis": "Sega Genesis",
+  "mega drive": "Sega Genesis",
+  "dreamcast": "Dreamcast"
+ },
+ "awards": {
+  "best picture oscar": "Academy Award for Best Picture",
+  "best picture": "Academy Award for Best Picture",
+  "academy award for best picture": "Academy Award for Best Picture",
+  "oscar": "Academy Awards",
+  "oscars": "Academy Awards",
+  "academy award": "Academy Awards",
+  "grammy album of the year": "Grammy Award for Album of the Year",
+  "album of the year grammy": "Grammy Award for Album of the Year",
+  "grammy": "Grammy Award",
+  "emmy": "Emmy Award",
+  "nobel prize": "Nobel Prize",
+  "nobel peace prize": "Nobel Peace Prize",
+  "ballon d or": "Ballon d'Or",
+  "pulitzer prize": "Pulitzer Prize",
+  "tony award": "Tony Award",
+  "palme d or": "Palme d'Or",
+  "booker prize": "Booker Prize",
+  "medal of honor": "Medal of Honor",
+  "victoria cross": "Victoria Cross"
+ },
+ "offices": {
+  "us president": "President of the United States",
+  "u s president": "President of the United States",
+  "american president": "President of the United States",
+  "president of the united states": "President of the United States",
+  "president of the us": "President of the United States",
+  "us vice president": "Vice President of the United States",
+  "vice president of the united states": "Vice President of the United States",
+  "uk prime minister": "Prime Minister of the United Kingdom",
+  "british prime minister": "Prime Minister of the United Kingdom",
+  "prime minister of the united kingdom": "Prime Minister of the United Kingdom",
+  "canadian prime minister": "Prime Minister of Canada",
+  "prime minister of canada": "Prime Minister of Canada",
+  "australian prime minister": "Prime Minister of Australia",
+  "german chancellor": "Chancellor of Germany",
+  "french president": "President of France",
+  "un secretary general": "Secretary-General of the United Nations",
+  "secretary general of the united nations": "Secretary-General of the United Nations"
+ },
+ "region_words": [
+  "state",
+  "province",
+  "county",
+  "region",
+  "prefecture",
+  "canton",
+  "territory",
+  "department",
+  "oblast",
+  "emirate",
+  "borough",
+  "governorate",
+  "voivodeship",
+  "parish",
+  "district",
+  "republic"
+ ]
 }

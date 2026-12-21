@@ -107,6 +107,11 @@ def parse_thing(thing: str, hints: list[dict]) -> dict | None:
     filters: list[dict] = []
     if _class_of(words):
         return {"cls": _class_of(words), "filters": filters}
+    if MEMBER_HEAD.match(words):  # "a member state of the EU": the organisation comes in a clause
+        return {"cls": "country", "filters": [], "need_org": True}
+    k, rest = _strip_prefix(re.sub(r"^the ", "", words), DATA["orgs"])
+    if k and MEMBER_HEAD.match(rest) or k and _class_of(rest) in COUNTRYISH:
+        return {"cls": "country", "filters": [{"k": "rel", "props": ["P463"], "name": DATA["orgs"][k]}]}
     names = [str(r["arg"]) for r in hints if r["type"] in ("creator", "franchise", "membership")]
     for n in names:  # "Taylor Swift song", "South Park character", "Premier League club"
         nk = _key(n)
@@ -127,6 +132,7 @@ def parse_thing(thing: str, hints: list[dict]) -> dict | None:
     return _thing_v2(words)
 
 
+MEMBER_HEAD = re.compile(r"^(?:current |full )?members?(?: (?:states?|countr(?:y|ies)|nations?))?$")
 SHOWS = {"show", "tv show", "tv series", "television show", "television series", "series", "original series",
          "sitcom", "cartoon", "original"}
 GAMES = {"game", "video game"}
@@ -258,7 +264,8 @@ def _clauses(rest: str, cls: str) -> tuple[list[dict], str]:
     _clauses_v2(eat, cls)
     for pat, props in REL_VERBS:
         eat(rf"\b{pat} {PLACE}", lambda m, props=props: {"k": "rel", "props": props, "name": m.group(1)})
-    eat(r"\b(?:that (?:is|are) )?(?:a )?(?:current )?member(?: state)?s? of " + PLACE,
+    eat(r"\b(?:(?:that|which) (?:is|are) )?(?:an? )?(?:current |full )?member(?: (?:state|country|nation))?s? of "
+        + PLACE,
         lambda m: {"k": "rel", "props": ["P463"], "name": _org(m.group(1))})
     if cls in ("character", "fictional character", "superhero"):
         eat(r"\b(?:from|in|of) (?:the )?([A-Z].*)$", lambda m: {"k": "rel", "props": ["P1441", "P1080", "P361"],
@@ -333,7 +340,7 @@ def _award_rule(m: re.Match) -> dict | None:
 
 
 def _org(name: str) -> str:
-    k = _key(name)
+    k = _key(re.sub(r"^the ", "", name))
     return DATA["orgs"].get(k) or DATA["leagues"].get(k) or name
 
 
@@ -399,7 +406,24 @@ CAPITAL = re.compile(r"(?i)^(?:the )?(?:current )?(?:national )?capital(?: city)
 
 
 def parse_fact(text: str) -> dict | None:
-    """Structured query for a fact prompt, or None when unsure (see module docstring)."""
+    """Structured query for a fact prompt, or None when unsure (see module docstring).
+
+    The text is parsed as given. Only when that yields no query and the text has no capital letter after its
+    first character (a hand-typed "name a country in africa"), the parse is retried on restore_case(text);
+    the query then carries "restored": the text that was parsed."""
+    q = _parse_fact(text)
+    if q is not None or re.search(r"[A-Z]", _norm(text)[1:]):
+        return q
+    fixed = restore_case(text)
+    if fixed == _norm(text):
+        return None
+    q = _parse_fact(fixed)
+    if q is not None:
+        q["restored"] = fixed
+    return q
+
+
+def _parse_fact(text: str) -> dict | None:
     t = _norm(text)
     main = re.sub(r"(?i)^name\s+", "", re.sub(r"\s*\([^()]*\)", "", t)).strip(" .!")
     if re.search(r"(?i)\b(?:letter|starts? with|ends? with|rhymes?|syllables?|spelled|word)\b", main):
@@ -421,6 +445,8 @@ def parse_fact(text: str) -> dict | None:
     if left and not NOISE.match(left):
         return None
     filters = th["filters"] + filters
+    if th.get("need_org") and not any(x["k"] == "rel" and x["props"] == ["P463"] for x in filters):
+        return None
     if re.search(r"(?i)\b(?:former|no longer|defunct|historical|ancient)\b", main) and \
             not re.search(r"(?i)current or former|or former", main):
         filters.append({"k": "status", "prop": "P576", "present": True})
@@ -432,6 +458,88 @@ def parse_fact(text: str) -> dict | None:
     for qid in cdef.get("place", []):
         filters.append({"k": "place", "qid": qid, "mode": "in"})
     return {"thing": pt["thing"], "cls": th["cls"], "filters": filters, "patterns": patterns_of(th["cls"], filters)}
+
+
+# --------------------------------------------------------------------------------------------- case restoration
+_NAMER = None  # phrase -> cased name or None; fx_exec.Engine registers one backed by the Wikidata labels
+SMALL = {"of", "and", "the", "de", "da", "del", "la", "le", "du", "von", "van", "upon", "on", "in"}
+KEEP_LOWER = set("""a an the of in on at by for from to into with without and or nor but not no any some one
+one's its it's it their his her this that these those than then as is are was were be been being has have had
+do does did name list give tell what which who whom whose where when how s that's there here also only just
+very more most less least over under above below between before after since during until about around per
+other another each every all both either neither many much few several same different own such
+member members state states nation nations country countries sovereign border borders bordering shares share
+neighbours neighbors neighbouring neighboring largest biggest smallest tallest highest longest top bottom rank
+ranks ranked ranking population populous people inhabitants residents citizens followers subscribers speakers
+square km miles mile metres meters feet ft tall high area size capital city cities town position playing
+played plays player players winner winners won win wins top currency coastline coast drives drive left right
+side road official language languages uses use used directed starring featuring written authored composed
+sung performed recorded released developed published created designed founded established formed built
+opened launched started introduced incorporated premiered debuted came out aired born died dissolved
+disbanded defunct still exist exists existence active operating operation ever currently current former
+original constituent real living modern ancient historical type types kind kinds variety sort form style
+century decade year years continent world region part parts famous popular well known known common
+character characters team teams club clubs league leagues band bands group groups sport sports
+landlocked island islands full""".split())
+KEEP_LOWER |= {w for k in CLASSES for w in k.split()} | {w for k in TIME_VERB for w in k.split()} | \
+    {w for k in WORKS for w in k.split()} | set(WORDNUM) | set(NUMW)
+
+
+def set_namer(fn) -> None:
+    """Register the label-backed namer used by restore_case (fx_exec.Engine does this on construction)."""
+    global _NAMER
+    _NAMER = fn
+
+
+def title_name(phrase: str) -> str:
+    """'eu' -> 'EU', 'g7' -> 'G7', 'united states' -> 'United States', 'isle of man' -> 'Isle of Man'."""
+    k = phrase.strip()
+    if len(re.sub(r"[^a-z0-9]", "", k)) <= 3 or re.search(r"\d", k):
+        return k.upper()
+    return " ".join(w if j and w in SMALL else w[:1].upper() + w[1:] for j, w in enumerate(k.split(" ")))
+
+
+def _table_name(phrase: str) -> str | None:
+    k = _key(phrase)
+    v = DATA["orgs"].get(k) or DATA["leagues"].get(k)
+    if v:
+        return v if _key(v) == k else title_name(phrase)
+    return title_name(phrase) if k in DATA["places"] else None
+
+
+def _cased(phrase: str) -> str | None:
+    return _table_name(phrase) or (_NAMER(phrase) if _NAMER else None)
+
+
+def restore_case(text: str) -> str:
+    """Capitalise the names in a lowercase prompt: longest word run first (up to 5 words), a run may not start
+    with a grammar / class word (KEEP_LOWER) and a single word may not be one. A run is a name when the hand
+    tables (orgs, leagues, places) or the registered namer (most-linked item with that label or alias, its label
+    capitalised) know it. Ambiguous words take the casing of the most-linked item: "turkey" -> "Turkey",
+    "georgia" -> "Georgia", "nice" -> "Nice"; a word whose top item is a common noun stays lowercase."""
+    parts = re.split(r"([\s,?!;:()]+)", _norm(text))
+    words, seps = parts[0::2], parts[1::2] + [""]
+    i = 1 if words and words[0].lower() in ("name", "list", "give", "tell") else 0
+    while i < len(words):
+        done = 1
+        for n in range(min(5, len(words) - i), 0, -1):
+            span = words[i:i + n]
+            if any(w != w.lower() or not w for w in span) or any(s != " " for s in seps[i:i + n - 1]):
+                continue
+            if span[0] in KEEP_LOWER or (n == 1 and (len(span[0]) < 2 or span[-1] in KEEP_LOWER)):
+                continue
+            if n > 1 and span[-1] in SMALL:
+                continue
+            cased = _cased(" ".join(span))
+            if cased:
+                words[i], done = cased, n
+                for j in range(i + 1, i + n):
+                    words[j] = ""
+                for j in range(i, i + n - 1):
+                    seps[j] = ""
+                break
+        i += done
+    return "".join(w + s for w, s in zip(words, seps)).strip()
 
 
 def _special(main: str) -> dict | None:
@@ -469,8 +577,11 @@ def _special_v2(body: str) -> dict | None:
     administrative parts of a place (P150), winners of an award (P166)."""
     if m := MEMBER.match(body):
         name = m.group(1)
-        if _key(name) in DATA["orgs"] or _key(name) in DATA["leagues"]:
-            return None  # "a member of the EU": a country prompt, handled elsewhere when it has a class
+        if _key(name) in DATA["orgs"]:  # "a member of NATO": its member countries
+            f = [{"k": "rel", "props": ["P463"], "name": DATA["orgs"][_key(name)]}]
+            return {"thing": "member", "cls": "country", "filters": f, "patterns": patterns_of("country", f)}
+        if _key(name) in DATA["leagues"]:
+            return None
         f = [{"k": "members", "name": name, "v2": "members", "closed": True}]
         return {"thing": "member", "cls": None, "filters": f, "patterns": patterns_of(None, f)}
     if m := PARTS.match(body):

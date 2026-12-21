@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from fx_index import FX
+import fx_parse
+from fx_index import FX, norm_key
 from fx_parse import CLASSES, DATA
 
 COUNTRY, SOVEREIGN, HUMAN = 6256, 3624078, 5
@@ -25,6 +26,8 @@ CONTINENTS = {int(k): v for k, v in DATA["continents"].items()}
 ALIAS = {int(k): v for k, v in DATA["continent_alias"].items()}
 KNOWN = {k: v for k, v in DATA["known_qids"].items() if not k.startswith("_")}
 REGION_MEMBERS = {int(k): v for k, v in DATA["region_members"].items()}
+ORG_MEMBERS = {k: v for k, v in DATA.get("org_members", {}).items() if not k.startswith("_")}
+CASE_MIN_SITELINKS = 20  # case restoration: ignore obscure items whose label happens to equal a common word
 
 
 @dataclass
@@ -44,6 +47,9 @@ class Engine:
         self._countries: np.ndarray | None = None
         self._first30: np.ndarray | None = None
         self._first17: np.ndarray | None = None
+        self._org_rows: dict[str, np.ndarray] = {}
+        self._case: dict[str, str | None] = {}
+        fx_parse.set_namer(self.case_name)  # lowercase hand-typed prompts: restore names from the labels
 
     # ------------------------------------------------------------------ classes
     def class_rows(self, cls: str) -> np.ndarray:
@@ -103,6 +109,30 @@ class Engine:
             rows = [r for r in rows if r in hum]
         best = max(((self._usage(r, props), int(fx.sitelinks[r]), r) for r in rows), default=None)
         return None if best is None or best[0] == 0 else int(fx.qid[best[2]])
+
+    def case_name(self, phrase: str) -> str | None:
+        """Cased form of a lowercase phrase when the most-linked item named so has a capitalised label
+        ("nato" -> "NATO", "turkey" -> "Turkey": the country outranks the bird); None for common nouns
+        (the top item's label is lowercase) and for obscure items."""
+        k = norm_key(phrase)
+        if k not in self._case:
+            fx, out = self.fx, None
+            rows = fx.by_name(phrase)[:1]
+            if rows and int(fx.sitelinks[rows[0]]) >= CASE_MIN_SITELINKS:
+                lab = re.sub(r"\s*\([^()]*\)\s*$", "", fx.labels[rows[0]] or fx.enwiki[rows[0]] or "")
+                if lab and lab != lab.lower():
+                    out = lab if norm_key(lab) == k else fx_parse.title_name(phrase)
+            self._case[k] = out
+        return self._case[k]
+
+    def org_member_rows(self, name: str) -> np.ndarray | None:
+        """Rows of the current member countries of an organisation in fx_data org_members (None if not listed)."""
+        if name not in ORG_MEMBERS:
+            return None
+        if name not in self._org_rows:
+            qids = [self.place(n) for n in ORG_MEMBERS[name]]
+            self._org_rows[name] = np.unique(self.fx.rows_of([q for q in qids if q is not None]))
+        return self._org_rows[name]
 
     def place(self, name: str) -> int | None:
         k = re.sub(r"[^a-z0-9 ]+", " ", name.lower().replace(".", ""))
@@ -221,6 +251,10 @@ class Engine:
                 rows = self.f_place(rows, int(qid), f["mode"])
                 f = {**f, "qid": int(qid), "coarse": int(qid) in CONTINENTS or int(qid) in REGION_MEMBERS
                      or self._is_country(int(qid))}
+            elif k == "rel" and f.get("props") == ["P463"] and f.get("name") in ORG_MEMBERS:
+                hit = self.org_member_rows(f["name"])  # membership table (see fx_data org_members)
+                rows = np.intersect1d(rows, hit)
+                f = {**f, "table": True, "qids": [int(x) for x in fx.qid[hit]]}
             elif k == "rel":
                 props = f["props"]
                 if not all(p in fx.p for p in props):

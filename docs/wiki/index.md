@@ -72,6 +72,7 @@ further down use a different model that passed its own leak audit; they are not 
 | [popularity](experiments/popularity.md) | The site's same-day answer counts list only accepted answers; answers picked under 10 times were deep cuts in all 26,265 cases. Replay of day 159 using them: 595 (seven deep cuts). Needs one earlier play, so reported apart from first plays. |
 | [pool-wiring](experiments/pool-wiring.md) | Pool v2 (27.9M embedded terms) wired in as "points7": 0.9% of retrieved terms are accepted; days 101-156 500+ 22.8% -> 21.0% (-1.8 +/- 2.2). No gain; points6 stays the default. |
 | [kind-features](experiments/kind-features.md) | Half of all tries are answers of the wrong kind. Kind-agreement signals: +2.7 points per round [-2.0, +7.3] on days 101-156; soft matching +5.1 [+0.8, +9.3] but fragile. Served behind an option, off by default. |
+| [kind-index](experiments/kind-index.md) | Kind -> members lists from Wikipedia categories (415,893 kinds; 472 of 1,274 dev prompts resolve, 24.5% of direct members accepted) and medical ontologies (18 prompts). As points6 kind terms: pooled dev mean game +16.1 +/- 2.8 adaptive; days 101-156 flat. On for the page and chat only. |
 
 The older sections below (scoreboard, locked test) belong to the earlier Krillion-first direction.
 

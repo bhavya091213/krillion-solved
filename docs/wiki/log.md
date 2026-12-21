@@ -248,3 +248,26 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   points5 replay. Day 159 by solver version: points3 430, points5 490, points6 545. Caveat: the
   ranking rule was motivated by this day's failure, so this is a check that the fix works, not
   an independent test; the playing-position prompt still gets no fact query.
+
+## 2026-12-21
+
+- Popularity replay (the site's same-day answer counts, usable only after one play of the day):
+  day 159 replayed with counts from its first play: 595, seven deep cuts on try 1, better than
+  99.8%. Reported apart from first plays. See experiments/popularity.md.
+- Pool v2 wired in as "points7" (27.9M embedded terms): days 101-156 P(>=500) 22.8% -> 21.0%
+  (-1.8 +/- 2.2). No gain; points6 stays the default. See experiments/pool-wiring.md.
+- Local page and terminal chat over the solver (scripts/ui), daily and Puffer modes; shared mode
+  with an access code for use through a tunnel.
+- Fact engine: lowercase prompts, membership phrasings and a dated member table (NATO, EU, G7
+  ...); kind lookup outside the hand class table (opt-in, KRILLION_FACT_KINDS=1).
+- Kind-agreement features: +2.7 points per round [-2.0, +7.3] on days 101-156; soft matching
+  +5.1 [+0.8, +9.3] but fragile. Served behind KRILLION_KIND=1, off. See
+  experiments/kind-features.md.
+- Kind terms as a third points6 source with their own model and re-planning factors
+  (KRILLION_FACT_KINDS=1 + POINTS6_KIND_TERMS=1; models points6_kinds3). Providers: Wikidata class
+  lookup, Wikipedia category members (depth 1), medical lists. Pooled dev, adaptive: mean game
+  +16.1 +/- 2.8, P(>=500) +3.0 points; days 101-156: +6.7 +/- 3.8 fixed, -2.3 +/- 5.7 adaptive.
+  Off for scored games, on for the page and chat. A bug in the forward check (factors fitted on no
+  rows) was fixed; corrected kinds2 forward result is 0.0 +/- 1.2 adaptive. See
+  experiments/points6-facts.md and experiments/kind-index.md.
+- Day 160 is not played by the solver's scheduled run: the owner plays it.

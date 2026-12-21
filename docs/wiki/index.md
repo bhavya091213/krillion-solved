@@ -69,6 +69,9 @@ further down use a different model that passed its own leak audit; they are not 
 | [refit-points5](experiments/refit-points5.md) | Results now judged on days 101-156: 9.6% / 374 vs 5.7% / 352 (suggestive, 1.4 SE); with learned re-planning 12.6% / 401. Isotonic recalibration hurts. |
 | [fact-engine](experiments/fact-engine.md) | Prompts turned into Wikidata queries; on 128 resolved fact prompts at 16 tries, engine terms 80% of rounds accepted, 57.1 points vs 66%, 42.0 for the model. |
 | [points6-facts](experiments/points6-facts.md) | Fact terms as an extra source: on 137 fact prompts 50.7 -> 73.8 points per round; on the full table, pooled 500+ 5.3% -> 7.8%, mean game 346 -> 367. Fact cull switched off. |
+| [popularity](experiments/popularity.md) | The site's same-day answer counts list only accepted answers; answers picked under 10 times were deep cuts in all 26,265 cases. Replay of day 159 using them: 595 (seven deep cuts). Needs one earlier play, so reported apart from first plays. |
+| [pool-wiring](experiments/pool-wiring.md) | Pool v2 (27.9M embedded terms) wired in as "points7": 0.9% of retrieved terms are accepted; days 101-156 500+ 22.8% -> 21.0% (-1.8 +/- 2.2). No gain; points6 stays the default. |
+| [kind-features](experiments/kind-features.md) | Half of all tries are answers of the wrong kind. Kind-agreement signals: +2.7 points per round [-2.0, +7.3] on days 101-156; soft matching +5.1 [+0.8, +9.3] but fragile. Served behind an option, off by default. |
 
 The older sections below (scoreboard, locked test) belong to the earlier Krillion-first direction.
 

@@ -73,12 +73,21 @@ def main() -> int:
         import pop_extract
         import pop_solve
         pop_path = args.prompts.with_name(args.prompts.stem + ".popularity.json")
-        code = pop_extract.main([str(args.replies[-1]), "--prompts", str(args.prompts), "--out", str(pop_path)])
+        latest, latest_asof = args.replies[-1], ""
+        for rp in args.replies:  # the replies file whose popularity snapshot has the latest asOf
+            try:
+                asof = str(pop_extract.snapshots(pop_extract._load_json(rp))[-1]["as_of"] or "")
+            except Exception:  # noqa: BLE001 (a file without a usable snapshot is skipped)
+                continue
+            if asof >= latest_asof:
+                latest, latest_asof = rp, asof
+        tries = args.tries if "--tries" in sys.argv else 16  # the argparse default (6) belongs to another policy
+        code = pop_extract.main([str(latest), "--prompts", str(args.prompts), "--out", str(pop_path)])
         if code:
             return code
         out = args.out or args.prompts.with_name(args.prompts.stem + ".pop.guesses.json")
         return pop_solve.main(["solve", "--prompts", str(args.prompts), "--popularity", str(pop_path),
-                               "--out", str(out), "--tries", str(args.tries), "--known", *map(str, args.replies)])
+                               "--out", str(out), "--tries", str(tries), "--known", *map(str, args.replies)])
     if args.policy in ("points5", "points6"):  # own models and history; no Solver needed
         from points5_solve import solve
         if args.policy == "points6":  # points5 + the fact engine (points6_solve.py)

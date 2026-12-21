@@ -29,15 +29,6 @@ OUT = ROOT / "data" / "experiments" / "pop"
 TIER_ORDER = ("plankton", "tooclever", "schooler", "rare", "deepcut", "krillion")
 
 
-def variant(model: PC.PopModel, which: str) -> PC.PopModel:
-    """Same model with one table used twice (share only / quantile only)."""
-    if which == "share":
-        return PC.PopModel(model.share, PC.Table("quant", model.share.edges, model.share.probs), model.class_points)
-    if which == "quant":
-        return PC.PopModel(PC.Table("log_share", model.quant.edges, model.quant.probs), model.quant, model.class_points)
-    return model
-
-
 def predict_variant(model: PC.PopModel, which: str, f: dict) -> np.ndarray:
     if which == "share":
         return model.share.predict(f["log_share"])

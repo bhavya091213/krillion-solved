@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krillion solver</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap row">
+    <h1>Krillion solver</h1>
+    <div class="modes" role="tablist" aria-label="Game mode">
+      <button id="mode-daily" role="tab" aria-selected="true">Daily Dive</button>
+      <button id="mode-puffer" role="tab" aria-selected="false">Puffer Party</button>
+    </div>
+    <span id="status" class="status" role="status">Solver loading…</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="daily" aria-label="Daily Dive">
+    <div class="bar-row">
+      <button id="load-today" type="button">Load today's prompts</button>
+      <span class="total">Game total <strong id="total">0</strong> / 500 <span id="rounds" class="mut"></span></span>
+    </div>
+    <ol id="daily-log" class="log" aria-live="polite"></ol>
+  </section>
+
+  <section id="puffer" aria-label="Puffer Party" hidden>
+    <div class="bar-row">
+      <div class="seg" role="radiogroup" aria-label="Ordering">
+        <button id="ord-safe" role="radio" aria-checked="true" title="Highest P(accepted) first">Safe</button>
+        <button id="ord-rare" role="radio" aria-checked="false" title="Rarest among very likely answers">Rare</button>
+      </div>
+      <form id="used-form" class="used">
+        <label for="used-box">Used by others</label>
+        <input id="used-box" autocomplete="off" maxlength="120" placeholder="type an answer, Enter">
+      </form>
+      <span id="puffer-time" class="mut"></span>
+    </div>
+    <div id="puffer-card" class="card puffer" aria-live="polite"></div>
+    <p class="mut small">Keys: 1–9 mark an answer used (copied to the clipboard), Enter in the box asks a new question.</p>
+  </section>
+
+  <form id="ask" class="ask">
+    <label for="prompt" class="sr">Prompt</label>
+    <textarea id="prompt" rows="2" maxlength="300" placeholder="Name a …  (Enter to ask, Shift+Enter for a new line; paste several lines for several rounds)"></textarea>
+    <button type="submit">Ask</button>
+  </form>
+  <p id="error" class="error" role="alert" hidden></p>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

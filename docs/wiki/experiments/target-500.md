@@ -235,3 +235,93 @@ For a 16-try budget: `--tries 16 --utility many` (expected about 6-7% P500, mean
 `solve.py --policy points3`. Data (also `many.npz`, `many_report.json`, `many_diag.json`, `binfeat.npz`,
 `manybin.json`, `rulefix.json` and logs): `data/live/points3/all.npz`
 (12.7M rows), `outcomes.npz`, `report.json`, `ceiling.json`, logs.
+
+## Rule-first pipeline
+
+Agent: Opus, 2026-12-20. No language model. Rules move to the front of points3: the spelling-and-sound rule
+engine of [word-rules](word-rules.md) (imported from `scripts/experiments/wordrules/rules.py` by
+`scripts/live/points3_rules.py`; no copy) culls the uncapped history union by every rule the game applies
+literally *before* tier scoring and the 10,000 cap, so the cap is filled with rule-passing terms; lenient sound
+rules (syllables, rhyme, end sound, silence) multiply P by 0.1. Fallback: fewer than 50 passers -> the failers
+follow them at x0.02 and the rule fix drops them from the guess list when at least `tries` passers exist (1 dev
+prompt). Then a per-prompt switch between the expected-points order (`ep`, points2's DP) and deep-first
+(`df`, DP under 0/0/0/85/100), both with the safe last try.
+
+```
+.venv\Scripts\python.exe scripts\live\points3_rulefirst.py   # rule prompts rebuilt with the cull before the cap, ~3 min
+.venv\Scripts\python.exe scripts\live\points3_rfeval.py      # round outcomes + play-time signals, 6/10/16 tries, ~1 min
+.venv\Scripts\python.exe scripts\live\points3_rfrep.py       # pools, CV switch, paired bootstrap -> rfrep.json
+.venv\Scripts\python.exe scripts\live\test_points3_rulefirst.py
+```
+
+Protocol: as above (OOF fold models, pools `clean` / `eval300` / `games`, 300 paired bootstrap resamples). The
+105 dev prompts with a rule (100 with a literal rule, 5 sound-only) are rebuilt exactly like `all.npz` except
+for the cull; their candidate sets hold more accepted answers in 70 prompts and fewer in none (median 85 vs 55).
+Switch signals, all computed at play time from the culled candidates: `p_any` = the model's P(at least one
+accepted) over the ep sequence, `sum_a` = summed P(accepted) of the `tries` likeliest, `literal` (a literal rule
+fired), `log_n` (candidates left after the cull), `deep_gain` = model P(deep+) under df minus under ep. The
+switch plays df when the signal >= threshold; threshold (and for "CV any" the signal) chosen per dev fold on the
+other four folds of the same pool by P500 (41 quantiles + "never"). "Rule prompts" = a 7-round game made only of
+rule rounds (about 8% of real rounds are rule rounds, so this is a what-if for those rounds, not a game estimate).
+
+### Combined effect at 16 tries
+
+P500 % (SE), d = paired difference vs points2 (and vs (b)), mean / median game, round outcomes
+none / common / rare / deep / Krillion (% of rounds).
+
+| pool | (a) points2 | (b) + rule-first cull | (c) + per-prompt switch (CV any signal) |
+|---|---|---|---|
+| clean P500 | 6.1 (1.3) | 6.8 (1.5), d +0.8 (0.4) | 7.5 (1.6), d +1.4 (0.7); vs (b) +0.6 (0.5) |
+| clean mean / median | 341 / 345 | 346 / 345 | 349 / 350 |
+| clean outcomes | 29 / 13 / 15 / 39 / 3.8 | 29 / 13 / 14 / 40 / 4.2 | 29 / 13 / 12 / 42 / 4.2 |
+| eval300 P500 | 4.8 (1.7) | 5.9 (2.0), d +1.0 (0.6) | 6.3 (2.1), d +1.5 (1.1); vs (b) +0.4 (0.9) |
+| eval300 mean / median | 330 / 330 | 338 / 340 | 335 / 340 |
+| games (152 real) P500, mean / median | 11.2 (2.6), 359 / 372 | 11.2 (2.6), 363 / 375 | 10.5 (2.5), 363 / 375 |
+| rule prompts (105) P500 | 66.9 (9.9) | 89.7 (5.7), d +22.8 (8.9) | 88.9 (5.9), d +22.0 (9.0); vs (b) -0.9 (1.0) |
+| rule prompts mean / median, pts/rd | 520 / 525, 74.3 | 563 / 570, 80.4 | 560 / 570, 80.0 |
+| rule prompts outcomes | 5.7 / 4.8 / 18 / 60 / 11 | 1.0 / 2.9 / 15 / 68 / 13 | 1.0 / 2.9 / 16 / 68 / 12 |
+
+The current `--utility many` order (points2 + rule fix) gives exactly points2's outcomes on every pool and budget.
+
+### Does the per-prompt switch help?
+
+Paired difference of the switch vs (b), P500 points (SE):
+
+| tries | clean | eval300 | games (n=152) | rule prompts | deep-first everywhere vs (b), clean / rule prompts |
+|---|---|---|---|---|---|
+| 6 | +0.2 (0.3) CV any; +0.4 (0.3) p_any | +0.3 (0.4); +0.5 (0.5) | 3.9 vs 2.0 | +7.0 (5.6) | +0.4 (0.3) / +11.6 (8.4) |
+| 10 | +0.2 (0.4) CV any; -0.9 (0.4) p_any | -0.3 (0.6); -0.5 (0.6) | 7.2 vs 5.3 | +1.4 (2.2) | +0.1 (0.6) / +5.8 (6.2) |
+| 16 | +0.6 (0.5) (p_any chosen in all folds) | +0.4 (0.9) | 10.5 vs 11.2 | -0.9 (1.0) | -0.1 (0.8) / +1.5 (2.8) |
+
+- **Not established.** No switch beats (b) by more than about 1 SE on any pool at any budget, the sign differs
+  between pools, and at 10 tries the fitted thresholds jump between folds (p_any switch -0.9 (0.4) on clean).
+- **At 6 tries the fit wants deep-first for (almost) every prompt** (p_any threshold at the pool minimum; df
+  everywhere +0.4 (0.3) clean, +0.5 (0.5) eval300, real games 3.9% vs 2.0%). This is where the word-rules
+  finding lives: on rule prompts deep-first is +11.6 (8.4) P500 points (pts/rd 73.8 -> 76.6, as in word-rules).
+- **At 16 tries the rule-prompt advantage of deep-first is gone** (+1.5 (2.8); the switch -0.9): with 16 tries
+  ep already ends 68% of rule rounds on a deep cut and only 1% with nothing. The small clean-pool gain of the
+  16-try switch (threshold p_any >= 0.995 in every fold, deep-first on ~33% of non-rule and ~21% of rule
+  prompts) comes from **non-rule** prompts where the model is near-certain something is accepted; it does not
+  replicate on eval300 or the real games.
+- Why the global finding (deep-first loses on all prompts) and the rule finding agree: risk is cheap only when
+  something is almost surely accepted. At 6 tries the rule cull makes that true for rule rounds (1% none); at 16
+  tries ep is already deep on those rounds, and elsewhere a p_any near 1 is too rare and too noisy a signal.
+
+### Live policy (default of `solve.py --policy points3`)
+
+`points3_policy.py`: rule-first candidates (cull before the cap, soft x0.1, fallback) for every `--utility`.
+`--utility points` (default) and `many`: the ep order, i.e. (b), the only change with a consistent sign.
+`target500`: the old target utility; `deep`: deep-first; `switch`: p_any switch with thresholds fitted on all
+clean dev prompts (6 tries 0.084 = deep-first for almost all, 10 tries 0.120, 16 tries 0.995; nearest budget
+used). The old points2 rule parser is no longer used by points3 (the new parser finds every dev prompt it did).
+`solve.py`: only the `--utility` help text changed. Smoke test (`--no-lm --tries 16`, three made-up prompts: a
+"starts with P" fruit, an "in Africa" country, a plain class): 4.5 s for the rule prompt (rule check over a
+~76k-string union; points2 1.2 s), 0.4 s and 0.9 s for the others; the rule prompt's 16 guesses all start with P.
+
+Caveats: 105 rule prompts (48 clean); the rule-prompt P500 is a 7-rule-round what-if. Thresholds chosen per fold
+by P500 at P500 levels of 1-7% are noisy, and the SEs do not include the variance of that choice. The cull
+inherits the acceptance pre-rank leak of `leaky` prompts (clean pool unaffected).
+
+Files: `scripts/live/points3_rules.py`, `points3_switch.py`, `points3_rulefirst.py`, `points3_rfeval.py`,
+`points3_rfrep.py`, `test_points3_rulefirst.py`, `points3_policy.py` (rewritten). Data: `data/live/points3/`
+`rulefirst.npz`, `rfeval.npz`, `rfrep.json`, logs, `smoke_rf*`.

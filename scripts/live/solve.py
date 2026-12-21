@@ -40,7 +40,7 @@ def main() -> int:
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
     ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3"])
     ap.add_argument("--utility", default="points",
-                    help="points policy: points / kheavy / deep; points3: points (=target500) / many")
+                    help="points policy: points / kheavy / deep; points3: points (=many, default) / target500 / deep / switch")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
     args = ap.parse_args()

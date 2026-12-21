@@ -131,3 +131,15 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
     A deep cut is nearly always among the candidates but at model rank 20-100.
   - [word-rules](experiments/word-rules.md): spelling rules are applied exactly by the game. Hard
     filtering plus deep-first ordering: 74.6 points per round on the 105 rule prompts against 61.7.
+- Rule-first pipeline ([target-500](experiments/target-500.md)): literal rules cull candidates
+  before tier scoring; default of `--policy points3`. 16 tries: P(>=500) 6.1% -> 6.8%, rule prompts
+  74.3 -> 80.4 points per round. Per-prompt ordering switch not established.
+- [other-wikis](experiments/other-wikis.md): sister projects, 11 other-language Wikipedias, 38 topic
+  wikis and word lists measured. All merged: Krillion coverage 86.4% -> 89.9%, deep cut 44.7% ->
+  53.8%. Word lists and big-franchise wikis give the most answers per term added.
+- [adaptive-guessing](experiments/adaptive-guessing.md): after a rejection the remaining candidates
+  are accepted at 0.63x the predicted rate, 0.43x when they share sources with the rejected guess.
+  Re-planning after each rejection with a one-parameter source discount: P(>=500) at 16 tries
+  6.3% -> 9.4%, at 30 tries 13.1% -> 18.7%. Not yet wired into play.
+- Day 158, fourth signed-out replay, points3 at up to 16 tries: 545 (5 deep cuts, 2 rares),
+  better than 99%. Earlier the same day: points and points2 520, old solver 290.

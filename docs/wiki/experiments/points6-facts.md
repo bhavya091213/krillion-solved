@@ -307,6 +307,63 @@ points6 files written before this change) load and play exactly as before (teste
     ..\..\.venv\Scripts\python.exe points6_replan_eval.py game     # game level
     ..\..\.venv\Scripts\python.exe points6_replan_eval.py fit      # data/models/points6/replan.json (pooled; "fit pattern" for per pattern)
 
+## Kind lookup refit
+
+Agent: Opus, 2026-12-21. DEV only, fold-honest, 16 tries, complete v2 table (211 shards). Question: should the fact
+engine's wider kind lookup (`KRILLION_FACT_KINDS=1`, fact-engine.md "Parser") be on in the evaluated solver?
+
+- **Wiring.** 114 of the 118 newly queried dev prompts parse as bare classes (`z_class`: "a citrus fruit",
+  "a type of flower"), which points6 never turned into engine terms; only 4 get a fact pattern (3 a_location,
+  1 e_origin). So with the lookup on and nothing else, points6 changes on 4 prompts. The treatment therefore also
+  gives engine terms to bare classes *resolved by the kind lookup* (hand-table bare classes such as cheese still give
+  none): `points6_core.kind_query`, on only with `KRILLION_FACT_KINDS=1` **and** `POINTS6_KIND_TERMS=1` (the solver
+  page sets only the first, so its output is unchanged). The terms get no pattern one-hot in the engine model.
+- **Baseline rebuilt**, not reused: the stored rounds.pkl predates the lowercase / membership parser fix (222 query
+  prompts now, 221 then), so both arms were rebuilt on the current code: `data/experiments/points6_base` (lookup off)
+  and `points6_kinds` (on); engine model and re-planning factors refitted per arm, fold-honest. The 222 shared rows
+  are identical in both arms (history candidates, terms, pattern); 115 of the 118 new prompts return terms
+  (pooled precision 0.22, median 0.22).
+
+Paired, 300 bootstrap resamples (`points6_kinds_compare.py`, `data/experiments/points6_kinds/compare.json`):
+
+| pool | mode | P(500+) base -> kinds | mean game | empty rounds |
+|---|---|---|---|---|
+| R days 101-156 (182) | fixed | 11.6 -> 11.7 (+0.16 +- 0.37) | 382.5 -> 382.3 (-0.2 +- 1.5) | 25.3% -> 25.3% |
+| R days 101-156 (182) | adaptive | 15.7 -> 15.5 (-0.26 +- 0.56) | 413.3 -> 412.1 (-1.2 +- 1.7) | 17.0% -> 17.0% |
+| pooled dev (1,274) | fixed | 6.6 -> 8.1 (+1.48 +- 0.38) | 350.2 -> 361.6 (+11.3 +- 2.5) | 26.2% -> 24.2% |
+| pooled dev (1,274) | adaptive | 8.2 -> 9.1 (+0.93 +- 0.40) | 370.3 -> 374.3 (+4.0 +- 2.3) | 20.1% -> 20.0% |
+
+Points per round (base -> kinds, paired difference):
+
+| prompts | n | fixed | adaptive |
+|---|---|---|---|
+| newly queried | 118 | 48.6 -> 65.2 (+16.6 +- 3.4) | 54.7 -> 64.2 (+9.5 +- 3.3) |
+| other query prompts | 222 | 63.4 -> 63.9 (+0.5 +- 0.8, 14 changed) | 69.7 -> 68.0 (**-1.7 +- 0.8**, 20 changed) |
+| new, precision < 0.1 | 21 | 38.1 -> 49.8 (+11.7 +- 8.7) | 43.1 -> 40.0 (-3.1 +- 8.7) |
+| new, precision 0.1-0.3 | 58 | 51.6 -> 62.9 (+11.3 +- 4.6) | 58.6 -> 64.8 (+6.2 +- 4.0) |
+| new, precision > 0.3 | 36 | 49.2 -> 78.5 (+29.3 +- 6.1) | 55.1 -> 77.9 (+22.8 +- 6.3) |
+
+- **The other prompts are not unchanged**, although their rows are identical: the engine model is one shared
+  logistic model and the re-planning factors are pooled, so 115 extra training prompts (bare-class terms, mostly
+  far less precise than the old fact terms) move the coefficients for every prompt. Adaptive play pays for it
+  (-1.7 +- 0.8 per round on the 222). A separate engine model and factors for kind terms would keep them unchanged
+  by construction; not built.
+- **Low precision does not clearly hurt** after the engine model scores the terms: precision < 0.1 is +11.7 fixed,
+  -3.1 adaptive, both within noise on 21 prompts. No guard was tried (nothing to fix with confidence).
+- **Days 101-156 see no gain** (few bare-class prompts there; adaptive -1.2 +- 1.7 mean). Pooled dev gains.
+- **Not served.** The refitted models are in `data/models/points6_kinds/` (`engine_model.json`, `replan.json`); the
+  serving code still loads `data/models/points6/`, and no switch for points6_kinds was added (the days 101-156
+  condition for it was not met). Reproduce:
+
+      cd scripts\live
+      set KRILLION_FACT_KINDS=1& set POINTS6_KIND_TERMS=1& set POINTS6_EXP_DIR=...\data\experiments\points6_kinds
+      ..\..\.venv\Scripts\python.exe points6_data.py                  (~13 min; base arm: both switches unset, points6_base)
+      ..\..\.venv\Scripts\python.exe points6_replan_eval.py rounds
+      ..\..\.venv\Scripts\python.exe points6_kinds_compare.py <points6_base dir> <points6_kinds dir>
+      set POINTS6_MODEL_DIR=...\data\models\points6_kinds& ..\..\.venv\Scripts\python.exe points6_eval.py fit  (then points6_replan_eval.py fit)
+
+  `POINTS6_EXP_DIR` / `POINTS6_MODEL_DIR` default to `data/experiments/points6` / `data/models/points6`.
+
 ### Not verified
 
 - The closed-set rule on any real ranking prompt (none in dev) and on API-closed dev prompts (the dev rounds predate

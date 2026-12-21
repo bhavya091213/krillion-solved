@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -29,7 +30,31 @@ import points5_rulefirst as RF
 
 LOG = logging.getLogger("points6")
 FACTS_DIR = K.ROOT / "scripts" / "facts"
-MODEL_PATH = K.ROOT / "data" / "models" / "points6" / "engine_model.json"
+EXP_ROOT = K.ROOT / "data" / "experiments"
+
+
+def model_dir() -> Path:
+    """Serving model directory: POINTS6_MODEL_DIR when set, else data/models/points6 (the default)."""
+    d = os.environ.get("POINTS6_MODEL_DIR", "").strip()
+    return Path(d) if d else K.ROOT / "data" / "models" / "points6"
+
+
+def exp_dir() -> Path:
+    """Experiment output directory of the points6 data / evaluation scripts: POINTS6_EXP_DIR when set, else
+    data/experiments/points6 (the default)."""
+    d = os.environ.get("POINTS6_EXP_DIR", "").strip()
+    return Path(d) if d else EXP_ROOT / "points6"
+
+
+def kinds_on() -> bool:
+    """Engine terms for bare classes resolved by the fact engine's wider kind lookup: needs both the lookup
+    (KRILLION_FACT_KINDS=1, fx_exec.kinds_enabled) and POINTS6_KIND_TERMS=1 (experiment, off by default; the
+    solver page sets only the first, so its output is unchanged). points6-facts.md, "Kind lookup refit"."""
+    return all(os.environ.get(k, "0").strip() == "1" for k in ("KRILLION_FACT_KINDS", "POINTS6_KIND_TERMS"))
+
+
+MODEL_DIR = model_dir()
+MODEL_PATH = MODEL_DIR / "engine_model.json"
 FACT_PATTERNS = ("a_location", "b_number", "b_rank", "c_time", "d_relation", "e_origin", "e_occupation")
 MAX_ENGINE_ROWS = 300  # engine terms kept per prompt (best by expected points) plus every term history also has
 HEAD = 6  # simple hybrid: the model's first tries before the engine terms
@@ -128,13 +153,28 @@ def score6(fh, g: dict, ex: list[int], accept, model, cols: list[int], text: str
 
 
 # ---------------------------------------------------------------------------------------------- SOURCE
+def kind_query(text: str) -> bool:
+    """True when the kind lookup is on and the prompt's query class was resolved by it (fx_parse.KINDS, "dyn"):
+    such bare classes ("a type of noodle") give engine terms; hand-table bare classes still give none."""
+    if not kinds_on():
+        return False
+    api = facts()
+    if api is None:
+        return False
+    q = safe_call(lambda t: api.parse_fact(t), text, what="parse")
+    if not q or not q.get("cls"):
+        return False
+    import fx_parse
+    return bool(fx_parse.KINDS.get(q["cls"], {}).get("dyn")) and q["cls"] not in fx_parse.CLASSES
+
+
 def engine_terms(text: str) -> tuple[str | None, list[tuple]]:
     """(pattern, [(display, loose key, sitelinks, rank)]) for fact patterns; bare classes give no terms."""
     api = facts()
     if api is None:
         return None, []
     pat = query_pattern(text)
-    if pat not in FACT_PATTERNS:
+    if pat not in FACT_PATTERNS and not (pat == "z_class" and kind_query(text)):
         return pat, []
     c = safe_call(api.fact_candidates, text, default=[], what="candidates")
     return pat, [(d, k, float(p), r) for d, k, p, r, _ in c]

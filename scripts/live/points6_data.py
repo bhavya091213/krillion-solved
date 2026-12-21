@@ -32,7 +32,7 @@ import points5_hist as P5
 import points5_rulefirst as RF
 import points6_core as C6
 
-OUT = K.ROOT / "data" / "experiments" / "points6"
+OUT = C6.exp_dir()  # data/experiments/points6 unless POINTS6_EXP_DIR is set
 KEEP = ("Q", "ok", "seq", "norms", "strings", "neighbours", "neighbour_sims", "n_pass", "union", "rules")
 
 

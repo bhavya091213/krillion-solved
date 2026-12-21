@@ -33,7 +33,7 @@ import points5_eval as E
 import points5_rulefirst as RF
 import points6_core as C6
 
-OUT = K.ROOT / "data" / "experiments" / "points6"
+OUT = C6.exp_dir()  # data/experiments/points6 unless POINTS6_EXP_DIR is set
 PTS = np.array([10, 15, 30, 60, 85, 100])
 GROUP = np.array([1, 1, 1, 2, 3, 4])  # raw tier -> Q column
 T = 16

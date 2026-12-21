@@ -34,7 +34,7 @@ import points6_core as C6
 import points6_replan as RP
 
 LOG = logging.getLogger("points6")
-REPLAN_PATH = K.ROOT / "data" / "models" / "points6" / "replan.json"
+REPLAN_PATH = C6.MODEL_DIR / "replan.json"  # data/models/points6 unless POINTS6_MODEL_DIR is set
 CLOSED_MIN, CLOSED_MAX = 3, 300
 # Principled constants, not fitted (no dev prompt has a ranking query): P(a member is accepted | set right) covers
 # name mismatches; P(set wrong) covers parse / table errors; P(member accepted | set wrong) ~ an open-set term.

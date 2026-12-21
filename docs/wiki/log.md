@@ -175,3 +175,7 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   offline history (locked-test lists were being used as history and are now excluded). On honest
   data the simple adaptive source rule gains nothing (+0.0 +/- 0.8); the learned update gains
   +1.5 +/- 0.9 at 16 tries. Both deployed models were trained with the train/serve mismatch.
+- [pool-v2](experiments/pool-v2.md): expanded vocabulary built beside the old pool: 34.9M
+  normalised terms in gates (default 8.5M; word 6.9M; food-brand 8.5M; long tail 3.9M; low value
+  7.0M), all but low value embedded. Krillion coverage on dev 81.9% -> 87.5% with gates chosen per
+  prompt (89.9% with everything open); deep cut 38.7% -> 46.1%. Not yet used by the live solver.

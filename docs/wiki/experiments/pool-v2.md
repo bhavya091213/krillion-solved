@@ -43,10 +43,10 @@ Build: 16 min, one thread, about 7 GB RAM.
 
 | gate | terms | what is in it | embedded |
 |---|---|---|---|
-| default | **8,495,541** | old pool 6.14M + word lists and topic wikis 0.96M + English titles below the old floor with 5-9 views 1.39M | EMB_DEFAULT |
-| word | 6,933,657 | Wiktionary entries in no default source | EMB_WORD |
-| foodbrand | 8,542,888 | es/fr/it/pt/de titles in no default or word source | EMB_FOOD |
-| longtail | 3,932,434 | English titles with 1-4 views, or junk-shaped | EMB_LONG |
+| default | **8,495,541** | old pool 6.14M + word lists and topic wikis 0.96M + English titles below the old floor with 5-9 views 1.39M | all |
+| word | 6,933,657 | Wiktionary entries in no default source | all |
+| foodbrand | 8,542,888 | es/fr/it/pt/de titles in no default or word source | all |
+| longtail | 3,932,434 | English titles with 1-4 views, or junk-shaped | all |
 | lowvalue | 7,012,795 | terms only in the low-value sources | not embedded |
 
 ## Decision: English titles with no floor
@@ -77,7 +77,10 @@ same vector); the rest are encoded in priority order: (0) default rows from word
 English titles with 5-9 views, (2) word gate, (3) foodbrand gate, (4) long tail. Low value is not embedded.
 
 Measured rate on the GPU with 2 CPU threads: about 6,100 strings/s with the GPU to itself, 3,900-4,700/s while other
-work ran. EMB_STATUS
+work ran. **Status: done.** Every row of the default, word, foodbrand and long-tail gates is embedded (27,904,520 rows:
+6,140,180 copied, 21,764,340 encoded: 962,685 at about 6,100/s, then 20,801,655 at 3,891/s average, about 89 min);
+the 7,012,795 low-value rows are not. A spot check of 50 random encoded rows against a fresh encoding gave min
+cosine 0.99995. `emb.npy` is 26.8 GB (zero rows for low value).
 
 Resume or extend with one command (skips rows already done):
 `.venv\Scripts\python scripts\pool\embed_pool_v2.py run 4` (groups 0-4; `run 5` also embeds the low-value gate,
@@ -89,7 +92,17 @@ Norm level = the answer's key or a singular/plural variant is a key of an allowe
 study's "+norm" column and of the other-wikis ceiling). Old pool measured on the same keys (rows flagged
 `wiki_pool`), so the comparison is like for like. Answer-weighted % (prompt-averaged % in brackets).
 
-COVERAGE_TABLE
+| pool | Krillion | rare | deep cut | rows a prompt faces |
+|---|---|---|---|---|
+| old pool (floor 10) | 81.88 (82.93) | 82.98 (86.63) | 38.74 (66.14) | 6.31M |
+| v2 default gate only | 86.24 (87.05) | 86.97 (89.83) | 44.56 (70.72) | 8.50M |
+| **v2 gated per prompt** (`gates_for`) | **87.53 (88.19)** | **87.23 (90.06)** | **46.13 (72.60)** | 8.5-24.0M, mean 10.3M |
+| v2 gated, but word gate opened for every prompt | 88.14 (88.66) | 87.33 (90.16) | 47.01 (73.42) | +6.9M |
+| v2 gated, but foodbrand gate opened for every prompt | 88.33 (89.05) | 87.47 (90.25) | 48.95 (73.50) | +8.5M |
+| v2 default + word + foodbrand for every prompt | 88.94 (89.52) | 87.57 (90.35) | 49.81 (74.30) | 24.0M |
+| v2 everything on disk (all five gates) | 89.86 (90.35) | 88.71 (91.30) | 53.72 (76.43) | 34.9M |
+| v2 gated per prompt, embedded rows only (as of now) | 87.53 (88.19) | 87.23 (90.06) | 46.13 (72.60) | same |
+| *reference: other-wikis "everything merged" ceiling* | *about 89.9* | *88.8* | *53.8 (76.5)* | |
 
 At the strict key level (no plural variant) every figure is 0.2-0.4 points lower; the old pool's 81.5% key-level
 Krillion figure sits slightly above the study's 80.8% `index_of` figure because the normaliser also folds case,
@@ -101,7 +114,7 @@ Reading:
    pool (answer-weighted) for 1.35x the rows; about 1.9 of the Krillion points (31 answers) come from the 5-9-view
    English titles, the rest from the word lists, the Wiktionary multi-word proxy and the topic wikis.
 2. **Gating per prompt keeps about half of what the gates hold.** Opening word and foodbrand for every prompt would
-   reach 88.9% Krillion, but would give every prompt a 24M-row pool. The parser-based gate reaches GATED_K with pools
+   reach 88.9% Krillion, but would give every prompt a 24M-row pool. The parser-based gate reaches 87.5% (+0.4 points from adding jargon head nouns and a few food words to the gate after the first run, which gave 87.1%) with pools
    of 8.5M (most prompts) to 15-24M (word prompts). The gains the gate misses are scattered one-Krillion prompts
    ("a casino game", "a national park", "a Miley Cyrus song"): no head noun predicts them, so a wider gate would mostly
    add wrong guesses.
@@ -110,7 +123,19 @@ Reading:
 
 ### Pool size the solver faces, by parser category (dev prompts)
 
-POOL_TABLE
+| category | dev prompts | word gate open | foodbrand gate open | mean rows | range |
+|---|---|---|---|---|---|
+| type | 498 | 4% | 22% | 10.6M | 8.5-24.0M |
+| fact | 370 | 1% | 14% | 9.7M | 8.5-24.0M |
+| franchise | 178 | 0% | 3% | 8.7M | 8.5-17.0M |
+| spelling | 110 | 100% | 6% | 15.9M | 15.4-24.0M |
+| association | 81 | 1% | 6% | 9.1M | 8.5-17.0M |
+| other (lexical) | 33 | 100% | 0% | 15.4M | 15.4M |
+| sound | 4 | 100% | 25% | 17.6M | 15.4-24.0M |
+
+Gate sizes: default 8.50M, +word 6.93M, +foodbrand 8.54M. Word prompts are spelling / sound / lexical prompts plus
+jargon head nouns (term, exercise, condiment, slang, ...); foodbrand opens when the parser's head noun or a rule
+argument names a food, drink, dish, brand, company, chain or store.
 
 ## What the live candidate builder needs to use pool v2 (not done)
 

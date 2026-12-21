@@ -169,3 +169,9 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   639 (81-100), 1,504 (101-120), 3,459 (121-140), 3,720 (141-156). Recent days are far easier
   to get a deep cut on than the archive average, so pooled dev numbers understate current daily
   performance. Evaluation should be reported for recent days separately and by time order.
+- [leak-fix](experiments/leak-fix.md): leak confirmed (in 81% of answer groups with both labels,
+  count + label is constant). Honest baseline, points2 policy at 16 tries: P(>=500) 3.6%, mean
+  game 321 (old 6.1%, 341); at 6 tries 0.4%, 236 (old 1.0%, 270). Part of the drop is the smaller
+  offline history (locked-test lists were being used as history and are now excluded). On honest
+  data the simple adaptive source rule gains nothing (+0.0 +/- 0.8); the learned update gains
+  +1.5 +/- 0.9 at 16 tries. Both deployed models were trained with the train/serve mismatch.

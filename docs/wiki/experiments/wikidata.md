@@ -283,7 +283,14 @@ member, ending at the member end, 1.54 GB decompressed, 63,640 complete entity l
 first line of the patch is complete JSON (Q42952271); its trailing fragment plus the 22-byte `,\n` member at
 47,657,297,450 in the raw file forms a complete entity (Q43505552); the first line of the next raw member
 (47,657,297,472) is complete JSON (Q43505564); overlay bytes at both edges equal raw | patch and patch | raw.
-The real streamer through the region with the overlay: 77,833 entity lines, 0 bad, no resync.
+The real streamer through the region with the overlay: 77,833 entity lines, 0 bad, no resync. The live v2
+run crossed the region at 05:10 on 2026-12-21 with `resyncs: []` and `bad: 0`; its checkpoint at the next
+member (47,657,297,472) is at line 35,311,159 against 35,251,016 in v1, so 60,143 dump lines are recovered.
+
+Spot checks on the first 4 v2 shards (2.0M items): Belgium has P1622 = Q14565199 (right-hand traffic),
+6 P150, 7 P47, P1549 "Belgian"; 21 of 41 countries have P150 (Thailand 77 values); 1,562 of 8,300 musical
+groups have P527 (Queen 4, Aerosmith 8, BTS 7); English common names such as "Orange-browed Hemispingus"
+resolve through `by_label` to their taxon.
 
 ### Running, resuming, checking
 

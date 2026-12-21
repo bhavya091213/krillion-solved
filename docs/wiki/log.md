@@ -158,3 +158,14 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   a train/serve mismatch. `accept.py` has the same issue. Like for like without the leaky features,
   training on hard rows adds about +20 mean game; P(>=500) within noise. Fix pending: per-fold
   counts that exclude the evaluated fold.
+- Day 159 (2026-12-21), first fresh day for points3 with adaptive re-planning, signed out, 16
+  tries: 430, better than 91%. Four deep cuts, one rare, one schooler, one round with nothing
+  accepted. The empty round was a fact prompt (a country in its continent's top 5 by population):
+  all 16 guesses were small countries, the usual deep-cut picks for country prompts, and the
+  population rule was not understood. The schooler round guessed sports, not playing positions.
+- Day 158 reveal captured from the archive (kept in data/fresh, not data/reveals). Its answer
+  lists hold 921 to 47,979 answers, 93-99% deep cuts.
+- Drift in the game: median answer-list size by archive day is 61 (days 1-20), 221 (41-60),
+  639 (81-100), 1,504 (101-120), 3,459 (121-140), 3,720 (141-156). Recent days are far easier
+  to get a deep cut on than the archive average, so pooled dev numbers understate current daily
+  performance. Evaluation should be reported for recent days separately and by time order.

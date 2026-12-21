@@ -72,6 +72,24 @@ class Scorer6(Scorer):
                 self.rp = CL.ReplanModel.load()
             except Exception as e:  # noqa: BLE001
                 LOG.warning("replan model unavailable (%s: %s); engine re-planning as points5", type(e).__name__, e)
+        self.km = None  # kind-term model (only with C6.kinds_on(); its own engine model and re-planning factors)
+        if self.use_facts and self.em is not None and C6.kinds_on():
+            self.km = self._load_kind_model(model_path.with_name("kind_model.json"))
+
+    def _load_kind_model(self, path) -> "C6.EngineModel | None":
+        """kind_model.json beside the engine model, or None (kind terms then ignored: fact prompts unchanged)."""
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            bad = self._model_mismatch(meta)
+            if bad is None and self.rp is None:
+                bad = "replan model missing"
+            if bad is not None:
+                LOG.warning("kind model not used: %s", bad)
+                return None
+            return C6.EngineModel(meta)
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("kind model unavailable (%s: %s); no kind terms", type(e).__name__, e)
+            return None
 
     @staticmethod
     def _model_mismatch(meta: dict) -> str | None:
@@ -112,21 +130,28 @@ class Scorer6(Scorer):
         g = fh.generate(self.pemb, q, [], pool)
         info = dict(pattern=None, n_fact_fail=0, n_terms=0, fallback=self.why)
         t0 = time.time()
-        ffail, pat, terms = None, None, []
+        ffail, pat, terms, source = None, None, [], None
         if self.use_facts:
             pat = C6.query_pattern(text)
             if pat in self.cull_pats:  # CULL only for patterns whose "fail" was reliable on dev (engine_model.json)
                 strings_all = [self.pack["strings"][s] for s in self.pack["rep"][g["norms"]].tolist()]
                 ffail = C6.fact_fail(text, strings_all)
-            if pat is not None and self.em is not None:
-                pat, terms = C6.engine_terms(text)
+            if (pat is not None and self.em is not None) or self.km is not None:
+                pat, source, terms = C6.engine_terms_src(text)
+                if source != "fact" and (self.km is None or self.rp.mult_kind(source) is None):
+                    terms, source = [], None  # kind terms only with their own model and factors
         info["fact_s"] = round(time.time() - t0, 2)
         r = C6.score6(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, ffail)
         info.update(pattern=pat, n_fact_fail=int(r.get("n_fact_fail", 0)), n_terms=len(terms))
-        m = C6.merge(r, pat, terms, self.em, text, tries) if terms else \
+        kind = terms and source != "fact"
+        if self.km is not None:
+            info["term_source"] = source
+        m = C6.merge(r, pat, terms, self.km if kind else self.em, text, tries) if terms else \
             {**r, "src": np.zeros(len(r["strings"]), np.int8), "n_hist": len(r["strings"])}
         ext = None
-        if terms and self.rp is not None:
+        if kind:  # kind terms: own re-planning factors, no closed-set rule (not fitted on kind prompts)
+            ext = dict(mult=self.rp.mult_kind(source), closed=self.rp.closed)
+        elif terms and self.rp is not None:
             qi = CL.query_info(text, pat, terms)
             info.update(closed=qi["closed"], closed_source=qi["source"], closed_api=qi["api_flag"],
                         closed_api_source=qi["api_source"])

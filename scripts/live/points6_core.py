@@ -34,9 +34,13 @@ EXP_ROOT = K.ROOT / "data" / "experiments"
 
 
 def model_dir() -> Path:
-    """Serving model directory: POINTS6_MODEL_DIR when set, else data/models/points6 (the default)."""
+    """Serving model directory: POINTS6_MODEL_DIR when set; else data/models/points6_kinds2 when kinds_on() (fact
+    model as the base arm plus a separate kind-term model, points6-facts.md "Kind lookup refit"); else
+    data/models/points6 (the default)."""
     d = os.environ.get("POINTS6_MODEL_DIR", "").strip()
-    return Path(d) if d else K.ROOT / "data" / "models" / "points6"
+    if d:
+        return Path(d)
+    return K.ROOT / "data" / "models" / ("points6_kinds2" if kinds_on() else "points6")
 
 
 def exp_dir() -> Path:
@@ -168,16 +172,44 @@ def kind_query(text: str) -> bool:
     return bool(fx_parse.KINDS.get(q["cls"], {}).get("dyn")) and q["cls"] not in fx_parse.CLASSES
 
 
-def engine_terms(text: str) -> tuple[str | None, list[tuple]]:
-    """(pattern, [(display, loose key, sitelinks, rank)]) for fact patterns; bare classes give no terms."""
+def _fx_kind_terms(text: str, pat: str | None) -> list[tuple]:
+    """Kind provider "fx_kinds": bare classes resolved by the fact engine's kind lookup (kind_query)."""
+    if pat != "z_class" or not kind_query(text):
+        return []
+    c = safe_call(facts().fact_candidates, text, default=[], what="candidates")
+    return [(d, k, float(p), r) for d, k, p, r, _ in c]
+
+
+# Kind-term providers, tried in order for prompts without a fact pattern (pat None or a bare class); the first that
+# returns terms wins and its tag becomes the round's source "kind:<tag>". Each returns
+# [(display, loose key, popularity (sitelinks scale), rank or None)]; the kind model (kind_model.json) sees only
+# KIND_FEATURES of them. A second provider (e.g. scripts/kinds/kind_index.py) is one more entry here.
+KIND_PROVIDERS: list[tuple[str, object]] = [("fx_kinds", _fx_kind_terms)]
+KIND_FEATURES = ("pct", "log_sl", "mid", "log_n", "in_hist", "hist_logit", "hist_deep", "has_rank")
+
+
+def engine_terms_src(text: str) -> tuple[str | None, str | None, list[tuple]]:
+    """(pattern, source, terms): source "fact" for fact patterns, "kind:<tag>" from KIND_PROVIDERS, else None."""
     api = facts()
     if api is None:
-        return None, []
+        return None, None, []
     pat = query_pattern(text)
-    if pat not in FACT_PATTERNS and not (pat == "z_class" and kind_query(text)):
-        return pat, []
-    c = safe_call(api.fact_candidates, text, default=[], what="candidates")
-    return pat, [(d, k, float(p), r) for d, k, p, r, _ in c]
+    if pat in FACT_PATTERNS:
+        c = safe_call(api.fact_candidates, text, default=[], what="candidates")
+        return pat, "fact", [(d, k, float(p), r) for d, k, p, r, _ in c]
+    if pat is None or pat == "z_class":
+        for tag, fn in KIND_PROVIDERS:
+            terms = safe_call(fn, text, pat, default=[], what=f"kind provider {tag}")
+            if terms:
+                return pat, f"kind:{tag}", terms
+    return pat, None, []
+
+
+def engine_terms(text: str) -> tuple[str | None, list[tuple]]:
+    """(pattern, [(display, loose key, sitelinks, rank)]) for fact patterns and, with kinds_on(), kind-provider
+    terms; otherwise bare classes give no terms."""
+    pat, _, terms = engine_terms_src(text)
+    return pat, terms
 
 
 def term_features(pat: str, terms: list[tuple], hist_logit: np.ndarray, hist_deep: np.ndarray,

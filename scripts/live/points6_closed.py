@@ -154,6 +154,12 @@ class ReplanModel:
             return np.asarray(m[pat], np.float64)
         return np.asarray(m["pooled"], np.float64)
 
+    def mult_kind(self, src: str) -> np.ndarray | None:
+        """Re-planning factors of a kind-term source ("kind:<tag>"): its entry in mult_kind, else None (a provider
+        the kind model was not fitted on is not served; "all" = pooled over the fitted providers)."""
+        m = (self.d.get("mult_kind") or {}).get(src.split(":", 1)[-1])
+        return None if m is None else np.asarray(m, np.float64)
+
     @property
     def closed(self) -> np.ndarray:
         return np.asarray(self.d.get("closed", [CLOSED_M, CLOSED_PI, CLOSED_Q]), np.float64)

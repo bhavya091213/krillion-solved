@@ -346,8 +346,7 @@ Points per round (base -> kinds, paired difference):
 - **The other prompts are not unchanged**, although their rows are identical: the engine model is one shared
   logistic model and the re-planning factors are pooled, so 115 extra training prompts (bare-class terms, mostly
   far less precise than the old fact terms) move the coefficients for every prompt. Adaptive play pays for it
-  (-1.7 +- 0.8 per round on the 222). A separate engine model and factors for kind terms would keep them unchanged
-  by construction; not built.
+  (-1.7 +- 0.8 per round on the 222). Fixed by a separate kind source, below.
 - **Low precision does not clearly hurt** after the engine model scores the terms: precision < 0.1 is +11.7 fixed,
   -3.1 adaptive, both within noise on 21 prompts. No guard was tried (nothing to fix with confidence).
 - **Days 101-156 see no gain** (few bare-class prompts there; adaptive -1.2 +- 1.7 mean). Pooled dev gains.
@@ -363,6 +362,68 @@ Points per round (base -> kinds, paired difference):
       set POINTS6_MODEL_DIR=...\data\models\points6_kinds& ..\..\.venv\Scripts\python.exe points6_eval.py fit  (then points6_replan_eval.py fit)
 
   `POINTS6_EXP_DIR` / `POINTS6_MODEL_DIR` default to `data/experiments/points6` / `data/models/points6`.
+
+### Separate kind source (`points6_kinds2`)
+
+Agent: Opus, 2026-12-21. Kind-lookup terms are a third source beside history and fact terms, with their own engine
+model and their own pooled re-planning factors. Rows come from `points6_kinds/rounds.pkl`, tagged by source:
+`kind:fx_kinds` (no fact pattern, terms from a kind provider; 114 prompts) or `fact`. Everything on the fact side
+(engine model, cull patterns, factors, closed-set prior) is fitted on the base arm's 222 prompts only, in the base
+arm's order (asserted: same rows, folds, order), so those prompts are scored exactly as in the base arm. The one
+newly queried prompt with a fact pattern and terms (e_origin) is scored by the fact model but not trained on.
+Kind prompts get no closed-set rule.
+
+**Identity:** per-prompt outcomes of all 222 base prompts are bit-identical to `points6_base/replan_eval.npz` in
+every variant (p5_fix, p5_ad, dp_fix, dp_ad, new_pool: 0 mismatches), so **no residual difference in adaptive mode
+either**; no-query prompts take the same stored points5 outcome in both arms (asserted in `game()`).
+
+Paired vs base, 300 bootstrap resamples (`data/experiments/points6_kinds2/compare.json`). Note: the dev part of the
+"R days 101-156" pool runs to day 126 (later days are not dev).
+
+| pool | mode | P(500+) base -> kinds2 | mean game | empty rounds |
+|---|---|---|---|---|
+| R days 101-156 (182) | fixed | 11.6 -> 12.2 (+0.65 +- 0.46) | 382.5 -> 384.4 (+1.9 +- 1.2) | 25.3% -> 25.3% |
+| R days 101-156 (182) | adaptive | 15.7 -> 15.7 (+0.00 +- 0.50) | 413.3 -> 413.3 (+0.0 +- 1.2) | 17.0% -> 17.0% |
+| pooled dev (1,274) | fixed | 6.6 -> 8.3 (+1.66 +- 0.35) | 350.2 -> 362.1 (+11.9 +- 2.4) | 26.2% -> 24.4% |
+| pooled dev (1,274) | adaptive | 8.2 -> 9.4 (+1.22 +- 0.39) | 370.3 -> 377.1 (+6.8 +- 2.2) | 20.1% -> 19.5% |
+
+| prompts (points per round) | n | fixed | adaptive |
+|---|---|---|---|
+| newly queried | 118 | 48.6 -> 66.9 (+18.4 +- 3.5) | 54.7 -> 65.3 (+10.6 +- 3.3) |
+| old query prompts | 222 | 63.4 -> 63.4 (0, 0 changed) | 69.7 -> 69.7 (0, 0 changed) |
+| new, precision < 0.1 | 21 | 38.1 -> 49.0 (+11.0 +- 9.6) | 43.1 -> 48.3 (+5.2 +- 8.3) |
+| new, precision 0.1-0.3 | 58 | 51.6 -> 67.7 (+16.0 +- 4.7) | 58.6 -> 63.1 (+4.5 +- 4.4) |
+| new, precision > 0.3 | 36 | 49.2 -> 77.1 (+27.9 +- 6.2) | 55.1 -> 79.4 (+24.3 +- 6.0) |
+
+**Forward in time** (`forward_<day>.json`; fit on archive days <= day only, unlimited-mode prompts in neither):
+day 130 leaves nothing to score (dev archive ends at 126). Fit <= 100 (221 query prompts, 81 kind), score days
+101-126: 19 query prompts, 8 kind; per round on the 8: fixed +3.1 +- 5.7, adaptive +6.3 +- 4.1; game pool
+(182): fixed mean +1.0 +- 1.5, P(500+) +0.32 +- 0.53; adaptive mean +1.9 +- 1.2, P(500+) +0.78 +- 0.52. Fit <= 110:
+13 query prompts, 5 kind, no outcome changed. Too few kind prompts late in the archive to say more.
+
+**Served behind the switch, not the default.** With `KRILLION_FACT_KINDS=1` and `POINTS6_KIND_TERMS=1`,
+`points6_core.model_dir()` is `data/models/points6_kinds2/` (unless `POINTS6_MODEL_DIR` is set): `engine_model.json`
+and `replan.json` are the base-arm fit (222 prompts, so fact prompts differ slightly from the default model, fit on the
+older 221-prompt rounds), plus `kind_model.json` and `replan.json["mult_kind"]`. The shard check applies to both
+models; a missing or mismatched kind model drops kind terms only. With either switch unset the output is byte-identical
+to before (`solve.py --policy points6 --adaptive learned` on made-up prompts: guesses and adaptive file identical, scores
+identical except timings). Example ("Name a type of noodle"): 277 kind terms, the order changes from try 2; "Name a citrus
+fruit": 56 kind terms; "Name something you take to the beach": no query, unchanged.
+
+**Adding a kind provider** (`points6_core.KIND_PROVIDERS`): a provider is `(tag, fn(text, pat) -> [(display, loose
+key, popularity on the sitelinks scale, rank or None)])`, tried in order for prompts with no fact pattern (pat None or
+`z_class`). The kind model uses `KIND_FEATURES` only (popularity percentile, log popularity, distance from the median,
+log term count, in-history flag, history logit and deep share, has-rank). A new tag is ignored by the solver until
+`replan.json["mult_kind"]` has an entry for it, so it can be added without touching the fact model: rebuild the kinds
+rounds (note `points6_data.py` only visits prompts with a fact query), then rerun `rounds2` and `fit2`. Reproduce:
+
+    cd scripts\live
+    ..\..\.venv\Scripts\python.exe points6_kinds_compare.py rounds2 <points6_base> <points6_kinds> <points6_kinds2>
+    ..\..\.venv\Scripts\python.exe points6_kinds_compare.py forward <points6_base> <points6_kinds> <points6_kinds2> 100
+    set POINTS6_EXP_DIR=<points6_base>& set POINTS6_MODEL_DIR=<data\models\points6_kinds2>
+    ..\..\.venv\Scripts\python.exe points6_eval.py fit & ..\..\.venv\Scripts\python.exe points6_replan_eval.py fit
+    ..\..\.venv\Scripts\python.exe points6_kinds_compare.py fit2 <points6_base> <points6_kinds>
+    ..\..\.venv\Scripts\python.exe test_points6_kinds.py      (4 ok; sets both switches itself)
 
 ### Not verified
 

@@ -42,14 +42,19 @@ def _booster():
     return _BOOSTER["b"]
 
 
-def _keep_rows(P: np.ndarray, keep: np.ndarray | None) -> np.ndarray:
+def _keep_rows(P: np.ndarray, keep: np.ndarray | None, must=()) -> np.ndarray:
     a, e = P[:, 1:].sum(1), P @ AC.UG
     if keep is not None:
         a, e = np.where(keep, a, -1), np.where(keep, e, -1)
     top_e = np.argsort(-e, kind="stable")[:N_E]
     s = set(top_e.tolist())
     top_a = [j for j in np.argsort(-a, kind="stable")[:N_E + N_A].tolist() if j not in s][:N_A]
-    rows = np.r_[top_e, np.array(top_a, np.int64)]
+    s |= set(top_a)
+    # the policy's own fixed order always stays available: the DP can prefer low-e / low-P(acc) deep candidates
+    # outside the top 220 by e (prompts with many near-tied deep candidates), and without them the first adaptive
+    # guess would differ from the fixed order's first guess
+    extra = [int(j) for j in must if int(j) not in s]
+    rows = np.r_[top_e, np.array(top_a, np.int64), np.array(extra, np.int64)]
     return rows[np.argsort(-e[rows], kind="stable")]
 
 
@@ -69,7 +74,7 @@ def prepare(r: dict, pack, emb, tries: int) -> dict:
     P = np.asarray(r["P"], np.float64)
     ok = ~np.asarray(r["fail"], bool)
     keep = ok if (not ok.all() and int(ok.sum()) >= tries) else None
-    rows = _keep_rows(P, keep)
+    rows = _keep_rows(P, keep, r.get("order", ()))
     norms = np.asarray(r["norms"])[rows].astype(np.int64)
     v = np.asarray(emb[pack["rep"][norms]], np.float32)
     v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)

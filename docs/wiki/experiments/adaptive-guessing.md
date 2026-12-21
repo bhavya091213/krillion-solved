@@ -27,7 +27,7 @@ outputs `data/live/points3/adaptive/` (git-ignored).
   own sources that already supplied a rejection), f = 0.3, matches the LightGBM update model everywhere
   (paired difference within 1 SE at every budget and pool). Recommended: the simple rule (`mode="src"`).
 - Play-time API: `points3_adaptive_play.next_guess(state, last_reply)`, about 2-3 ms per guess (source rule),
-  under 9 ms worst case (learned model). Not wired into `play.py` (see "Integration").
+  under 9 ms worst case (learned model). Wired into `solve.py` / `play.py` with `--adaptive` (see "Integration").
 
 ## Data: which candidate came from where
 
@@ -178,22 +178,30 @@ above. Smoke test (`points3_adaptive_smoke.py`, 40 dev prompts x 6 / 16 / 30 tri
 the true tiers, the 16-try case through dump / load): 240 / 240 outcomes identical to the simulator; recomputed
 neighbour membership identical to `prov.npz`. Time per `next_guess`: mean 3.2 ms, p99 7.7 ms, max 8.3 ms
 (both modes; simulator: source rule 1.9 ms, learned 6.1 ms per step, single thread). `prepare` is a few ms
-after the first call (the first call in a fresh process took about 16 s, probably the cold memory-mapped
-embedding file in the test (not profiled); in play `policy.S.emb` is already loaded).
+after the first call. The first call in a fresh process took about 16 s in the smoke test: its only disk access
+is gathering ~260 rows from the 2.6 GB memory-mapped `emb_answers.npy`, which lives on the D: hard disk, so a
+cold page cache means hundreds of random seeks (not reproducible once the file is in the OS cache: then 1-2 ms).
+`prepare` runs only in `solve.py`; `play.py` never touches the embeddings or the pack.
 
-## Integration (not done: other agents own these files)
+## Integration
 
-`play.py` today takes a fixed list per round and types `options[index]` while the round's input box is open; a
-rejection is implicit (the same round is still open after `AFTER_SUBMIT_MS`). Smallest change:
+```
+.venv\Scripts\python.exe scripts\live\solve.py --prompts data\live\<name>.json --policy points3 --tries 16 --adaptive src
+.venv\Scripts\python.exe scripts\play.py daily --guesses data\live\<name>.points3.guesses.json --adaptive data\live\<name>.points3.adaptive.npz --tries 16
+```
 
-1. `solve.py --policy points3 --adaptive src`: after `guesses()`, also call `AP.prepare(r, S.pack, S.emb, tries)`
-   per round and `AP.dump(preps, <guesses file stem>.adaptive.npz)`; keep writing the normal guesses file (its
-   list stays the fixed-order fallback).
-2. `play.py --adaptive <file>.adaptive.npz [--mode src]`: load once with `AP.load`; per round keep
-   `st = AP.start_from(prep[round_id], mode)`. Where it now reads `answer = options[index]`, call
-   `answer = AP.next_guess(st, None if index == 0 else "rejected")` (reaching this point again in the same round
-   means the previous guess was rejected); if it returns None, stop typing for that round. Fall back to the list
-   when the round id is missing.
+`solve.py --adaptive src|learned|fixed` (points3 only) writes, next to the normal guesses file (kept as the
+fallback), `<name>.points3.adaptive.npz`: one `prepare()` output per round id plus the mode. `prepare` uses the
+policy's own rule-first output (weighted P, rule `fail` mask, rule fix when at least `tries` passers exist) and
+always keeps the policy's fixed order among its rows, so the first adaptive guess equals the fixed first guess and
+`--adaptive-mode fixed` replays the fixed list exactly (before this, prompts with many near-tied deep candidates
+could lose fixed-order rows outside the top 220 by e). `play.py --adaptive <file>` loads the file before the
+browser opens (about 10-25 ms, plus ~0.5 s to import numpy and the module), keeps one state per round, and where
+it used to take `options[index]` calls `next_guess(state, None if index == 0 else "rejected")`; None ends typing
+for that round. `--tries` caps the round (default: the budget the file was solved for; the 1.5 s wait between
+submissions is unchanged). A missing or unreadable file, a round id not in the file, or `next_guess` raising
+falls back to the fixed list for that round (answers not yet typed), with a log line. `--adaptive-mode` overrides
+the stored mode. Offline check: `scripts\test_play_adaptive.py` (fake page, replies from a dev prompt's answers).
 
 ## Files
 

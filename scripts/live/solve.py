@@ -14,6 +14,7 @@ are the expected-points-optimal sequence under `--utility` (points / kheavy / de
 by expected value. Default --policy krillion is unchanged.
 --policy points2: the points policy plus prompt rules checked in code and a safe last try
 (points2_policy.py); writes <name>.points2.guesses.json.
+--policy points3 --adaptive src: also writes <out stem>.adaptive.npz for play.py --adaptive (adaptive guessing).
 Nothing here contacts a website.
 """
 
@@ -43,7 +44,12 @@ def main() -> int:
                     help="points policy: points / kheavy / deep; points3: points (=many, default) / target500 / deep / switch")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
+    ap.add_argument("--adaptive", default=None, choices=["src", "learned", "fixed"],
+                    help="points3 only: also write <out stem>.adaptive.npz for play.py --adaptive (re-plan after "
+                         "each rejection, points3_adaptive_play.py); the guesses file stays the fixed fallback")
     args = ap.parse_args()
+    if args.adaptive and args.policy != "points3":
+        ap.error("--adaptive needs --policy points3")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         prompts = json.loads(args.prompts.read_text(encoding="utf-8"))
@@ -92,11 +98,14 @@ def solve_points(args, prompts, solver, out) -> int:
     else:
         from score_policy import PointsPolicy
         pol = PointsPolicy(solver, args.kind, use_ranker=not args.no_lm)
-    guesses, details = {}, []
+    guesses, details, preps = {}, [], {}
     for i, p in enumerate(prompts):
         rnd = p.get("round") or f"p{i + 1}"
         r = pol.guesses(p["text"], args.utility, args.tries, args.top)
         guesses[rnd] = [r["answers"][j] for j in r["order"]]
+        if args.adaptive:
+            import points3_adaptive_play as AP
+            preps[rnd] = {**AP.prepare(r, solver.pack, solver.emb, args.tries), "mode": args.adaptive}
         details.append(dict(round=rnd, text=p["text"], policy=args.policy, utility=args.utility, tries=args.tries,
                             expected_points=round(r["expected"], 2), n_candidates=len(r["answers"]),
                             guesses=[dict(rank=k + 1, answer=r["answers"][j],
@@ -114,6 +123,12 @@ def solve_points(args, prompts, solver, out) -> int:
         else out.with_suffix(".scores.json")
     side.write_text(json.dumps(details, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"\nwrote {out} and {side}")
+    if args.adaptive:
+        import points3_adaptive_play as AP
+        stem = out.name[:-len(".guesses.json")] if out.name.endswith(".guesses.json") else out.stem
+        npz = out.with_name(stem + ".adaptive.npz")
+        AP.dump(preps, npz)
+        print(f"wrote {npz} (play.py --adaptive {npz}; mode {args.adaptive}, {args.tries} tries)")
     return 0
 
 

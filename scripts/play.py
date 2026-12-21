@@ -8,6 +8,11 @@ of answers. In each round the first guess is typed and submitted; if the round
 stays open (the answer was not accepted) the next guess is tried, up to
 --tries. A round with no guesses is left to run out.
 
+    python scripts/play.py daily --guesses <name>.points3.guesses.json --adaptive <name>.points3.adaptive.npz --tries 16
+
+--adaptive re-plans each round's next guess after every rejection (solve.py --policy points3 --adaptive src);
+a round without usable adaptive data plays the fixed list.
+
 Playing the daily dive uses up that day's game on the signed-in account.
 """
 
@@ -91,7 +96,66 @@ def guesses_for(prompt: dict, guesses: dict[str, list[str]]) -> list[str]:
     return guesses.get(prompt["id"]) or by_text.get(normalise(prompt["text"])) or []
 
 
-def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: int) -> list[dict]:
+class Adaptive:
+    """Per-round adaptive guesses from solve.py --adaptive (scripts/live/points3_adaptive_play.py).
+
+    next() returns the answer to type at try `index` of a round, or None to stop typing in that round. A round
+    with no prepared data, or whose next_guess raises, falls back to the fixed list (answers not yet typed)."""
+
+    def __init__(self, preps: dict, tries: int, mode: str | None = None) -> None:
+        import points3_adaptive_play as AP
+        self.AP, self.preps, self.tries, self.mode = AP, preps, tries, mode
+        self.states: dict[str, dict] = {}
+        self.typed: dict[str, list[str]] = {}
+        self.fallback: set[str] = set()
+
+    def _fixed(self, rid: str, options: list[str], why: str) -> str | None:
+        if rid not in self.fallback:
+            self.fallback.add(rid)
+            print(f"{rid}: adaptive off for this round ({why}); using the fixed guesses", flush=True)
+        done = self.typed.setdefault(rid, [])
+        return next((o for o in options if o not in done), None)
+
+    def next(self, rid: str, index: int, options: list[str]) -> str | None:
+        if index >= self.tries:
+            return None
+        if rid in self.fallback or rid not in self.preps:
+            answer = self._fixed(rid, options, "no prepared data")
+        else:
+            try:
+                st = self.states.get(rid)
+                if st is None:
+                    prep = self.preps[rid]
+                    mode = self.mode or str(prep.get("mode", "src"))
+                    st = self.states[rid] = self.AP.start_from({**prep, "tries": self.tries}, mode)
+                answer = self.AP.next_guess(st, None if index == 0 else "rejected")
+            except Exception as exc:  # never crash mid-game: finish the round with the fixed list
+                answer = self._fixed(rid, options, f"{type(exc).__name__}: {exc}")
+        if answer is not None:
+            self.typed.setdefault(rid, []).append(answer)
+        return answer
+
+
+def load_adaptive(path: Path, tries: int | None, mode: str | None) -> tuple[Adaptive | None, int | None]:
+    """Adaptive guesser from a .adaptive.npz (None if missing or unreadable) and the try budget: --tries if
+    given, else the budget the file was solved for."""
+    try:
+        sys.path.append(str(Path(__file__).parent / "live"))
+        import points3_adaptive_play as AP
+        t0 = time.perf_counter()
+        preps = AP.load(path)
+        file_tries = max(int(p["tries"]) for p in preps.values())
+        print(f"adaptive: {len(preps)} rounds from {path} in {1000 * (time.perf_counter() - t0):.0f} ms "
+              f"(solved for {file_tries} tries)", flush=True)
+    except Exception as exc:
+        print(f"adaptive file {path} not usable ({type(exc).__name__}: {exc}); playing the fixed guesses", flush=True)
+        return None, tries
+    tries = file_tries if tries is None else tries
+    return Adaptive(preps, tries, mode), tries
+
+
+def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: int,
+         adaptive: Adaptive | None = None) -> list[dict]:
     typed: list[dict] = []
     used: dict[str, int] = {}
     started = idle_since = time.monotonic()
@@ -107,9 +171,12 @@ def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: i
             if prompt is not None:
                 options = guesses_for(prompt, guesses)
                 index = used.get(prompt["id"], 0)
-                if index < min(tries, len(options)):
+                if adaptive is not None:  # reaching here again in the same round: the last guess was rejected
+                    answer = adaptive.next(prompt["id"], index, options)
+                else:
+                    answer = options[index] if index < min(tries, len(options)) else None
+                if answer is not None:
                     used[prompt["id"]] = index + 1
-                    answer = options[index]
                     try:
                         box.first.fill(answer, timeout=2000)
                         box.first.press("Enter", timeout=2000)
@@ -144,7 +211,12 @@ def main() -> int:
     parser.add_argument("source", choices=("daily", "unlimited", "archive"))
     parser.add_argument("--game", type=int, help="unlimited game number or archive day")
     parser.add_argument("--guesses", type=Path, required=True)
-    parser.add_argument("--tries", type=int, default=3)
+    parser.add_argument("--tries", type=int, default=None,
+                        help="guesses per round (default 3; with --adaptive the budget it was solved for)")
+    parser.add_argument("--adaptive", type=Path, help="<name>.adaptive.npz from solve.py --adaptive: re-plan "
+                        "after each rejection; --guesses stays the fallback")
+    parser.add_argument("--adaptive-mode", choices=("src", "learned", "fixed"),
+                        help="override the mode stored in the adaptive file")
     parser.add_argument("--name", help="output name under data/live (default: from source and game)")
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--signed-out", action="store_true", help="play in a fresh browser without the saved sign-in")
@@ -153,6 +225,11 @@ def main() -> int:
         parser.error(f"{args.source} needs --game")
 
     guesses = json.loads(args.guesses.read_text(encoding="utf-8"))
+    adaptive = None
+    if args.adaptive is not None:  # loaded before the browser opens, never during a timed round
+        adaptive, args.tries = load_adaptive(args.adaptive, args.tries, args.adaptive_mode)
+    if args.tries is None:
+        args.tries = 3
     urls = {"daily": SITE, "unlimited": f"{SITE}/unlimited/classic?game={args.game}", "archive": f"{SITE}/archive"}
     url = urls[args.source]
     name = args.name or ("daily" if args.source == "daily" else f"{args.source}-{args.game}")
@@ -167,7 +244,7 @@ def main() -> int:
         if args.source == "archive":
             choose_archive_day(page, args.game)
         try:
-            typed = play(page, recorder, guesses, args.tries)
+            typed = play(page, recorder, guesses, args.tries, adaptive)
         finally:
             (LIVE_DIR / f"{name}.replies.json").write_text(json.dumps(recorder.replies, indent=1), encoding="utf-8")
         (LIVE_DIR / f"{name}.typed.json").write_text(json.dumps(typed, indent=1), encoding="utf-8")

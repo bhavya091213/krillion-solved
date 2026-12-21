@@ -143,3 +143,7 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   6.3% -> 9.4%, at 30 tries 13.1% -> 18.7%. Not yet wired into play.
 - Day 158, fourth signed-out replay, points3 at up to 16 tries: 545 (5 deep cuts, 2 rares),
   better than 99%. Earlier the same day: points and points2 520, old solver 290.
+- Adaptive re-planning wired into `solve.py --adaptive src` and `play.py --adaptive <file>`
+  ([adaptive-guessing](experiments/adaptive-guessing.md)); falls back to the fixed order on any
+  error. Live check, day 158, fifth and last signed-out replay, 16 tries: 595 (7 deep cuts),
+  better than 99.76%. Fixed order the same day: 545.

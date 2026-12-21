@@ -1,0 +1,239 @@
+"""Offline check of play.py --adaptive: a fake page and fake replies, no browser, no website.
+
+    .venv\\Scripts\\python.exe scripts\\test_play_adaptive.py      (or python -m pytest on this file)
+
+Replies come from the answer list of one DEV prompt, read at run time from the git-ignored
+data/dataset/prompts.jsonl (never a locked test prompt, never data/fresh/). Nothing is embedded here.
+Scratch files go to data/live/tests/ (git-ignored, overwritten each run).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.append(str(HERE / "live"))
+import play  # noqa: E402
+import points3_adaptive_play as AP  # noqa: E402
+
+ROOT = HERE.parent
+OUT = ROOT / "data" / "live" / "tests"
+TRIES = 16
+N_ROWS, N_FAIL = 60, 5
+
+
+def dev_answers(n: int = 8) -> tuple[str, list[str]]:
+    """Text and accepted answers of the first dev prompt with at least n answers."""
+    split = json.loads((ROOT / "data" / "dataset" / "split.json").read_text(encoding="utf-8"))
+    dev, test = {p for f in split["dev_folds"] for p in f}, set(split["test"])
+    with (ROOT / "data" / "dataset" / "prompts.jsonl").open(encoding="utf-8") as h:
+        for line in h:
+            row = json.loads(line)
+            if row["id"] in dev and row["id"] not in test and len(row["answers"]) >= n:
+                return row["text"], list(row["answers"])
+    raise RuntimeError("no dev prompt found")
+
+
+def synthetic_prep(seed: int) -> dict:
+    """A prepare()-shaped round: 60 rows, the first 5 fail a prompt rule (and look the most attractive)."""
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0.02, 0.4, N_ROWS)
+    a[:N_FAIL] = 0.9
+    mix = rng.dirichlet(np.ones(4), N_ROWS)
+    Q = np.c_[1 - a, a[:, None] * mix]
+    ok = np.ones(N_ROWS, bool)
+    ok[:N_FAIL] = False
+    emb = rng.normal(size=(N_ROWS, 8)).astype(np.float32)
+    emb /= np.linalg.norm(emb, axis=1, keepdims=True)
+    return dict(Q=Q, ok=ok, mem=rng.integers(0, 2 ** 40, N_ROWS, dtype=np.uint64), emb=emb.astype(np.float16),
+                nbs=np.linspace(0.9, 0.5, 40).astype(np.float32), tries=TRIES,
+                answers=[f"zz-fake-{seed}-{i}" for i in range(N_ROWS)], mode="src")
+
+
+def rejected_path(prep: dict) -> list[int]:
+    """Rows the adaptive policy guesses when every guess is rejected (the path any round follows until accept)."""
+    st = AP.start_from(prep, "src")
+    rows, g = [], AP.next_guess(st, None)
+    while g is not None:
+        rows.append(st["last"])
+        g = AP.next_guess(st, "rejected")
+    return rows
+
+
+class FakeBox:
+    def __init__(self, page: "FakePage") -> None:
+        self.page = page
+        self.first = self
+
+    def count(self) -> int:
+        return 1 if self.page.open else 0
+
+    def fill(self, text: str, timeout: int = 0) -> None:
+        self.page.buffer = text
+
+    def press(self, key: str, timeout: int = 0) -> None:
+        self.page.submit(self.page.buffer)
+
+
+class FakeBody:
+    def __init__(self, page: "FakePage") -> None:
+        self.page = page
+
+    def inner_text(self) -> str:
+        return self.page.rounds[self.page.k]["text"] if self.page.open else "game over"
+
+
+class FakePage:
+    """Rounds in order; an answer in the round's accepted set ends it, otherwise the round stays open until
+    `limit` submissions or a few idle waits (the round clock running out)."""
+
+    def __init__(self, rounds: list[dict], recorder: "FakeRecorder") -> None:
+        self.rounds, self.recorder, self.k, self.buffer, self.idle = rounds, recorder, 0, "", 0
+        self.open = True
+        self.log: dict[str, list[tuple[str, bool]]] = {r["id"]: [] for r in rounds}
+
+    def locator(self, selector: str):
+        return FakeBody(self) if selector == "body" else FakeBox(self)
+
+    def submit(self, text: str) -> None:
+        rnd = self.rounds[self.k]
+        ok = text in rnd["accepted"]
+        self.log[rnd["id"]].append((text, ok))
+        self.idle = 0
+        if ok or len(self.log[rnd["id"]]) >= rnd.get("limit", 99):
+            self._advance()
+
+    def _advance(self) -> None:
+        self.k, self.idle = self.k + 1, 0
+        if self.k >= len(self.rounds):
+            self.open = False
+            self.recorder.reveal = {"done": True}
+
+    def wait_for_timeout(self, ms: int) -> None:
+        self.idle += 1
+        if self.open and self.idle > 5:
+            self._advance()
+
+
+class FakeRecorder:
+    def __init__(self, rounds: list[dict]) -> None:
+        self.prompts = [{"id": r["id"], "text": r["text"]} for r in rounds]
+        self.reveal = None
+
+
+def run(rounds: list[dict], guesses: dict, adaptive_path: Path | None, tries: int | None = TRIES):
+    play._click_if_visible = lambda *a, **k: False
+    adaptive = None
+    if adaptive_path is not None:
+        adaptive, tries = play.load_adaptive(adaptive_path, tries, None)
+    rec = FakeRecorder(rounds)
+    page = FakePage(rounds, rec)
+    typed = play.play(page, rec, guesses, tries, adaptive)
+    return page.log, typed, adaptive
+
+
+def build_case() -> tuple[list[dict], dict, Path, dict]:
+    text, answers = dev_answers()
+    real = iter(answers)
+    preps, paths = {}, {}
+    for rid, seed in (("p1", 1), ("p2", 2), ("p3", 3), ("p5", 5)):
+        preps[rid] = synthetic_prep(seed)
+        paths[rid] = rejected_path(preps[rid])
+    accept_at = {"p1": 0, "p2": 4, "p5": None}
+    for rid, pos in accept_at.items():
+        if pos is not None:
+            preps[rid]["answers"][paths[rid][pos]] = next(real)
+    fixed_real = {rid: next(real) for rid in ("p1", "p2", "p3", "p4", "p5")}
+    guesses = {rid: [f"zz-fixed-{rid}-0", f"zz-fixed-{rid}-1", fixed_real[rid]] for rid in fixed_real}
+    # p5: next_guess raises on its 3rd call; the fixed list starts with the adaptive first guess (already typed)
+    guesses["p5"] = [preps["p5"]["answers"][paths["p5"][0]], "zz-fixed-p5-1", fixed_real["p5"]]
+    accepted = set(answers)
+    rounds = [dict(id=rid, text=f"{text} [{rid}]", accepted=accepted, limit=TRIES) for rid in
+              ("p1", "p2", "p3", "p4", "p5")]
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "play_adaptive.adaptive.npz"
+    AP.dump(preps, path)  # p4 deliberately absent: no prepared data for that round
+    return rounds, guesses, path, dict(preps=preps, paths=paths, fixed_real=fixed_real)
+
+
+def test_adaptive_end_to_end() -> None:
+    rounds, guesses, path, info = build_case()
+    preps, paths = info["preps"], info["paths"]
+    real_next = AP.next_guess
+
+    def flaky(state, reply):
+        if state is adaptive_ref[0].states.get("p5") and reply == "rejected":  # 2nd call of round p5
+            raise RuntimeError("simulated failure")
+        return real_next(state, reply)
+
+    adaptive_ref: list = [None]
+    play._click_if_visible = lambda *a, **k: False
+    adaptive, tries = play.load_adaptive(path, TRIES, None)
+    assert adaptive is not None and tries == TRIES
+    adaptive_ref[0] = adaptive
+    adaptive.AP = type("APshim", (), {"start_from": staticmethod(AP.start_from), "next_guess": staticmethod(flaky)})
+    rec = FakeRecorder(rounds)
+    page = FakePage(rounds, rec)
+    typed = play.play(page, rec, guesses, tries, adaptive)
+    log = page.log
+
+    def texts(rid):
+        return [t for t, _ in log[rid]]
+
+    # accepted on the first try
+    assert len(log["p1"]) == 1 and log["p1"][0][1], log["p1"]
+    # four rejections, then the adaptive 5th guess is accepted
+    assert texts("p2") == [preps["p2"]["answers"][j] for j in paths["p2"][:5]] and log["p2"][-1][1]
+    assert not any(ok for _, ok in log["p2"][:4])
+    # all rejected: exactly TRIES distinct guesses, none failing the rule, then no more typing
+    assert len(log["p3"]) == TRIES and len(set(texts("p3"))) == TRIES and not any(ok for _, ok in log["p3"])
+    assert all(preps["p3"]["ok"][j] for j in paths["p3"]), "a rule-failing row was guessed"
+    assert texts("p3") == [preps["p3"]["answers"][j] for j in paths["p3"]]
+    # round without prepared data: the fixed list, accepted on its 3rd entry
+    assert texts("p4") == guesses["p4"] and log["p4"][-1][1]
+    # next_guess raising: 1 adaptive guess, then the fixed list without repeating what was already typed
+    assert texts("p5") == [guesses["p5"][0], "zz-fixed-p5-1", info["fixed_real"]["p5"]], texts("p5")
+    assert log["p5"][-1][1] and "p5" in adaptive.fallback and "p4" in adaptive.fallback
+    assert [t["try"] for t in typed if t["round"] == "p3"] == list(range(1, TRIES + 1))
+
+
+def test_missing_and_unreadable_file_fall_back() -> None:
+    rounds, guesses, _, info = build_case()
+    bad = OUT / "garbage.adaptive.npz"
+    bad.write_bytes(b"not an npz")
+    for path in (OUT / "does-not-exist.adaptive.npz", bad):
+        log, _, adaptive = run(rounds, guesses, path)
+        assert adaptive is None
+        for rid in ("p1", "p2", "p3", "p4", "p5"):
+            assert [t for t, _ in log[rid]] == guesses[rid] and log[rid][-1][1], (path.name, rid, log[rid])
+
+
+def test_fixed_path_unchanged() -> None:
+    rounds, guesses, _, _ = build_case()
+    log, typed, _ = run(rounds, guesses, None, tries=2)  # fixed list, 2 tries: the real 3rd entry is never typed
+    assert all([t for t, _ in log[rid]] == guesses[rid][:2] for rid in log)
+    assert len(typed) == 10
+
+
+def test_load_is_fast_and_tries_default() -> None:
+    _, _, path, _ = build_case()
+    t0 = time.perf_counter()
+    adaptive, tries = play.load_adaptive(path, None, None)
+    ms = 1000 * (time.perf_counter() - t0)
+    assert adaptive is not None and tries == TRIES  # --tries absent: the budget the file was solved for
+    print(f"load_adaptive: {ms:.1f} ms")
+    assert ms < 1000
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"ok  {name}")

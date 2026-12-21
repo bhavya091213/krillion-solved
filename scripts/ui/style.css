@@ -48,3 +48,6 @@ select{font:inherit;font-size:12px;border-radius:6px;background:var(--box);color
 .puffer .p{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
 .error{color:var(--coralink);font-weight:600}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.codebox{display:flex;gap:8px;align-items:center;padding:8px 0}
+.codebox[hidden]{display:none}
+.codebox input{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--box);color:var(--ink)}

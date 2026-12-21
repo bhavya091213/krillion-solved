@@ -11,13 +11,21 @@ Endpoints
   GET  /api/today                        today's Daily Dive prompts (krillion.io /api/today, cached 10 min)
   POST /api/rank    {prompt, mode: daily|puffer, used?: [str], order?: safe|rare}
   POST /api/replan  {session, rejected}  re-planned next try after a rejection (daily)
+
+Shared mode (--shared, off by default): for a Cloudflare quick tunnel, run
+    cloudflared tunnel --url http://localhost:8765 --http-host-header localhost:8765
+Every /api/* call then needs an X-Access-Code header (printed once at start-up, or taken from the environment
+variable KRILLION_UI_CODE); the page asks for it. Repeated wrong codes are throttled (429). Still binds 127.0.0.1.
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
+import os
+import secrets
 import sys
 import threading
 import time
@@ -42,6 +50,11 @@ ORDERS = ("safe", "rare")
 TODAY_URL = "https://krillion.io/api/today"
 TODAY_TTL = 600
 USER_AGENT = "krillion-research/0.1"
+CODE_ENV = "KRILLION_UI_CODE"
+FAIL_LIMIT = 10      # wrong codes tolerated within FAIL_WINDOW seconds
+FAIL_WINDOW = 60.0
+LOCKOUT = 60.0       # seconds of 429 after the limit is hit
+DENY_DELAY = 0.3     # sleep before each 401
 
 
 class BadRequest(ValueError):
@@ -135,8 +148,31 @@ class Backend:
             return data
 
 
+class AccessGuard:
+    """Shared-mode access code check with a simple in-memory throttle on wrong guesses."""
+
+    def __init__(self, code: str) -> None:
+        self._code = code.encode("utf-8")
+        self._lock = threading.Lock()
+        self._fails: list[float] = []
+        self._locked_until = 0.0
+
+    def check(self, supplied: str | None) -> str:
+        """Return "ok", "denied" or "locked"."""
+        now = time.monotonic()
+        with self._lock:
+            if now < self._locked_until:
+                return "locked"
+            if supplied is not None and hmac.compare_digest(supplied.encode("utf-8"), self._code):
+                return "ok"
+            self._fails = [t for t in self._fails if now - t < FAIL_WINDOW] + [now]
+            if len(self._fails) >= FAIL_LIMIT:
+                self._locked_until, self._fails = now + LOCKOUT, []
+            return "denied"
+
+
 # -- HTTP -----------------------------------------------------------------------------------------------------
-def make_handler(backend: Backend):
+def make_handler(backend: Backend, guard: AccessGuard | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "krillion-ui/0.1"
         timeout = 10  # socket timeout (seconds) so a stalled client cannot pin a thread
@@ -150,6 +186,20 @@ def make_handler(backend: Backend):
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
             return origin is None or origin in (f"http://127.0.0.1:{self._port()}", f"http://localhost:{self._port()}")
+
+        def _api_allowed(self) -> bool:
+            """Shared mode: require the access code on an /api/* request; sends the refusal itself."""
+            if guard is None:
+                return True
+            verdict = guard.check(self.headers.get("X-Access-Code"))
+            if verdict == "ok":
+                return True
+            if verdict == "locked":
+                self._json(429, error="too many wrong codes; wait a minute")
+            else:
+                time.sleep(DENY_DELAY)
+                self._json(401, error="access code required")
+            return False
 
         def log_message(self, fmt, *args):  # route the access log through logging
             LOG.debug("%s %s", self.address_string(), fmt % args)
@@ -172,6 +222,8 @@ def make_handler(backend: Backend):
             if not self._host_ok():
                 return self._json(403, error="forbidden host")
             path = self.path.split("?", 1)[0]
+            if path.startswith("/api/") and not self._api_allowed():
+                return None
             if path in STATIC_FILES:
                 name, ctype = STATIC_FILES[path]
                 return self._send(200, (STATIC / name).read_bytes(), ctype)
@@ -186,9 +238,11 @@ def make_handler(backend: Backend):
             return self._json(404, error="not found")
 
         def do_POST(self):  # noqa: N802
-            if not self._host_ok() or not self._origin_ok():
+            if not self._host_ok() or (guard is None and not self._origin_ok()):
                 return self._json(403, error="forbidden host or origin")
             path = self.path.split("?", 1)[0]
+            if path.startswith("/api/") and not self._api_allowed():
+                return None
             routes = {"/api/rank": self._rank, "/api/replan": self._replan}
             if path not in routes:
                 return self._json(404, error="not found")
@@ -228,11 +282,15 @@ def make_handler(backend: Backend):
     return Handler
 
 
-def serve(port: int, engine_factory, host: str = "127.0.0.1") -> tuple[ThreadingHTTPServer, Backend]:
+def serve(port: int, engine_factory, host: str = "127.0.0.1",
+          shared: bool = False) -> tuple[ThreadingHTTPServer, Backend]:
+    """Start the server (not yet serving). In shared mode the code is on the returned server as .access_code."""
     if host not in ("127.0.0.1", "localhost"):
         raise ValueError("the UI server binds to the loopback interface only")
     backend = Backend(engine_factory)
-    httpd = ThreadingHTTPServer((host, port), make_handler(backend))
+    code = (os.environ.get(CODE_ENV) or secrets.token_urlsafe(9)) if shared else None
+    httpd = ThreadingHTTPServer((host, port), make_handler(backend, AccessGuard(code) if code else None))
+    httpd.access_code = code
     httpd.daemon_threads = True
     backend.start()
     return httpd, backend
@@ -241,9 +299,14 @@ def serve(port: int, engine_factory, host: str = "127.0.0.1") -> tuple[Threading
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--shared", action="store_true",
+                    help=f"require an access code (env {CODE_ENV} or generated) on /api/*, for a tunnel")
     args = ap.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
-    httpd, _ = serve(args.port, S.RealEngine)
+    httpd, _ = serve(args.port, S.RealEngine, shared=args.shared)
+    if httpd.access_code:
+        print(f"access code: {httpd.access_code}", flush=True)
+        print("anyone with the tunnel link AND this code can use the solver", flush=True)
     LOG.info("serving http://127.0.0.1:%d/ (solver loading in the background)", httpd.server_address[1])
     try:
         httpd.serve_forever()

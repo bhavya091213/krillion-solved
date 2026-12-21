@@ -30,19 +30,53 @@ function showError(msg) {
   e.hidden = !msg;
 }
 
-async function api(path, body) {
-  const opts = body === undefined ? {} :
-    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
-  let res;
-  try {
-    res = await fetch(path, opts);
-  } catch (err) {
-    throw new Error("The local server is not reachable. Is server.py still running?");
+const CODE_KEY = "krillion-access-code";
+let codePrompt = null;   // pending promise while the access-code box is open
+
+function storedCode() {
+  try { return sessionStorage.getItem(CODE_KEY); } catch (err) { return null; }
+}
+
+function askCode(wrong) {
+  if (!codePrompt) {
+    codePrompt = new Promise((resolve) => {
+      const form = $("code-form");
+      form.hidden = false;
+      $("code-box").value = "";
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const v = $("code-box").value.trim();
+        if (!v) return;
+        try { sessionStorage.setItem(CODE_KEY, v); } catch (err) { /* private mode; code kept for this call only */ }
+        form.hidden = true;
+        codePrompt = null;
+        resolve(v);
+      }, {once: true});
+    });
   }
-  let env;
-  try { env = await res.json(); } catch (err) { throw new Error(`Unexpected reply from the server (${res.status}).`); }
-  if (!env.ok) throw new Error(env.error || "The request failed.");
-  return env.data;
+  $("code-note").textContent = wrong ? "That code was not accepted." : "";
+  $("code-box").focus();
+  return codePrompt;
+}
+
+async function api(path, body) {
+  let code = storedCode();
+  for (let attempt = 0; ; attempt++) {
+    const headers = body === undefined ? {} : {"Content-Type": "application/json"};
+    if (code) headers["X-Access-Code"] = code;
+    const opts = body === undefined ? {headers} : {method: "POST", headers, body: JSON.stringify(body)};
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (err) {
+      throw new Error("The local server is not reachable. Is server.py still running?");
+    }
+    if (res.status === 401) { code = await askCode(attempt > 0 || Boolean(code)); continue; }
+    let env;
+    try { env = await res.json(); } catch (err) { throw new Error(`Unexpected reply from the server (${res.status}).`); }
+    if (!env.ok) throw new Error(env.error || "The request failed.");
+    return env.data;
+  }
 }
 
 const pct = (x) => (x == null ? "–" : `${Math.round(100 * x)}%`);

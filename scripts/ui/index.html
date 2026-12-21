@@ -48,6 +48,12 @@
     <textarea id="prompt" rows="2" maxlength="300" placeholder="Name a …  (Enter to ask, Shift+Enter for a new line; paste several lines for several rounds)"></textarea>
     <button type="submit">Ask</button>
   </form>
+  <form id="code-form" class="codebox" hidden>
+    <label for="code-box">Access code</label>
+    <input id="code-box" type="password" autocomplete="off" maxlength="100">
+    <button type="submit">Unlock</button>
+    <span id="code-note" class="mut"></span>
+  </form>
   <p id="error" class="error" role="alert" hidden></p>
 </main>
 <script src="/app.js"></script>

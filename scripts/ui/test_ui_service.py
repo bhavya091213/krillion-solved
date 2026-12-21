@@ -207,8 +207,92 @@ def test_http() -> None:
         httpd.server_close()
 
 
+def _raw(base: str, path: str, headers: dict, body=None):
+    req = urllib.request.Request(base + path, headers=headers,
+                                 data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_shared_mode() -> None:
+    import os
+    import threading
+    saved = (SV.DENY_DELAY, SV.FAIL_LIMIT, SV.LOCKOUT, os.environ.get(SV.CODE_ENV))
+    SV.DENY_DELAY, SV.FAIL_LIMIT, SV.LOCKOUT = 0.0, 3, 0.5
+    os.environ[SV.CODE_ENV] = "test-code"
+    httpd, backend = SV.serve(_free_port(), StubEngine, shared=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    good = {"X-Access-Code": "test-code", "Content-Type": "application/json"}
+    rank = {"prompt": "Name a cheese from Spain", "mode": "daily"}
+    try:
+        for _ in range(50):
+            if backend.state == "ready":
+                break
+            time.sleep(0.05)
+        assert httpd.access_code == "test-code"
+        st, raw = _raw(base, "/api/status", {})
+        assert st == 401 and json.loads(raw) == {"ok": False, "data": None, "error": "access code required"}
+        assert b"test-code" not in raw
+        st, _ = _raw(base, "/api/status", {"X-Access-Code": "wrong"})
+        assert st == 401
+        st, raw = _raw(base, "/api/status", good)
+        assert st == 200 and json.loads(raw)["data"]["state"] == "ready"
+        st, raw = _raw(base, "/api/rank", {**good, "Origin": "https://foreign.trycloudflare.com"}, rank)
+        assert st == 200 and json.loads(raw)["ok"]
+        st, _ = _raw(base, "/api/rank", {"Content-Type": "application/json", "Origin": "https://x.example"}, rank)
+        assert st == 401
+        st, raw = _raw(base, "/", {})
+        assert st == 200 and b"Puffer Party" in raw
+        st, _ = _raw(base, "/api/status", {**good, "Host": "evil.example"})
+        assert st == 403
+        st, _ = _raw(base, "/api/rank", {**good, "Host": "evil.example"}, rank)
+        assert st == 403
+        # throttle: one 401 already counted for "wrong", one for the missing code, one for the foreign-origin POST
+        st, raw = _raw(base, "/api/status", good)
+        assert st == 429 and b"test-code" not in raw, "lockout also refuses the right code"
+        st, _ = _raw(base, "/", {})
+        assert st == 200, "static files stay open during a lockout"
+        time.sleep(SV.LOCKOUT + 0.2)
+        st, _ = _raw(base, "/api/status", good)
+        assert st == 200, "lockout expires"
+    finally:
+        SV.DENY_DELAY, SV.FAIL_LIMIT, SV.LOCKOUT = saved[:3]
+        if saved[3] is None:
+            os.environ.pop(SV.CODE_ENV, None)
+        else:
+            os.environ[SV.CODE_ENV] = saved[3]
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_local_mode_unchanged() -> None:
+    import threading
+    httpd, backend = SV.serve(_free_port(), StubEngine)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        assert httpd.access_code is None
+        for _ in range(50):
+            if backend.state == "ready":
+                break
+            time.sleep(0.05)
+        st, _ = _raw(base, "/api/status", {"X-Access-Code": "ignored"})
+        assert st == 200
+        st, _ = _raw(base, "/api/rank", {"Content-Type": "application/json", "Origin": "https://x.example"},
+                     {"prompt": "x", "mode": "daily"})
+        assert st == 403, "foreign Origin still refused locally"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def main() -> int:
-    tests = [test_validation, test_envelope, test_puffer, test_normalised_inputs, test_daily_and_replan, test_http]
+    tests = [test_validation, test_envelope, test_puffer, test_normalised_inputs, test_daily_and_replan, test_http,
+             test_shared_mode, test_local_mode_unchanged]
     failed = 0
     for t in tests:
         try:

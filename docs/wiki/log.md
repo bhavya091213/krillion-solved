@@ -198,3 +198,10 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   9.6%, 374 (+3.9 +/- 2.7); pooled unchanged. With the learned adaptive update: 12.6%, 401.
   Recalibration over-corrects and is not used. Serving models saved in data/models/points5
   (dev-only history). Open decision: play-time history from dev only, or from all prompts.
+- [fact-engine](experiments/fact-engine.md): prompts turned into Wikidata queries (location,
+  number, time, relation to a named entity, origin, occupation), with the table 68.5% complete.
+  A query for 194 of 1,274 dev prompts (15%), 158 resolved. On the 128 resolved fact prompts at
+  16 tries: current model 66% of rounds accepted, 42.0 points per round; engine terms least
+  popular first 80%, 57.1; on the model's 43 empty rounds the engine gets 79% accepted, 55.5
+  points. Bare class queries do worse than the model (filter use only). Memory 13-15 GB is too
+  high to sit beside the solver. A v2 property list is recommended in the page.

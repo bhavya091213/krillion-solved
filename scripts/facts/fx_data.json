@@ -1,0 +1,1274 @@
+{
+ "_doc": "Hand-written data for the fact engine (no answers used). classes: head noun -> P31 class QIDs (members = P31 in the P279 closure); sub=true also counts subclasses (types of cheese are P279 of cheese, not P31); occ = occupation QIDs (members = humans whose P106 is in the closure); exclude = classes whose closure is removed. Written from general Wikidata knowledge to override find_class where it picks the wrong sense (city -> big city, song / character -> part of a work, way -> street, animal -> taxon).",
+ "classes": {
+  "country": {
+   "p31": [
+    6256
+   ],
+   "current": true
+  },
+  "sovereign state": {
+   "p31": [
+    3624078
+   ],
+   "current": true
+  },
+  "nation": {
+   "p31": [
+    6256
+   ],
+   "current": true
+  },
+  "former country": {
+   "p31": [
+    3024240
+   ]
+  },
+  "historical country": {
+   "p31": [
+    3024240
+   ]
+  },
+  "empire": {
+   "p31": [
+    48349
+   ]
+  },
+  "city": {
+   "p31": [
+    515
+   ]
+  },
+  "town": {
+   "p31": [
+    3957
+   ]
+  },
+  "city or town": {
+   "p31": [
+    515,
+    3957
+   ]
+  },
+  "capital": {
+   "capital": true
+  },
+  "capital city": {
+   "capital": true
+  },
+  "us state": {
+   "p31": [
+    35657
+   ]
+  },
+  "u s state": {
+   "p31": [
+    35657
+   ]
+  },
+  "american state": {
+   "p31": [
+    35657
+   ]
+  },
+  "state": {
+   "p31": [
+    35657
+   ],
+   "needs_place": [
+    30
+   ]
+  },
+  "province": {
+   "p31": [
+    34876
+   ]
+  },
+  "river": {
+   "p31": [
+    4022
+   ]
+  },
+  "lake": {
+   "p31": [
+    23397
+   ]
+  },
+  "mountain": {
+   "p31": [
+    8502
+   ]
+  },
+  "volcano": {
+   "p31": [
+    8072
+   ]
+  },
+  "island": {
+   "p31": [
+    23442
+   ]
+  },
+  "desert": {
+   "p31": [
+    8514
+   ]
+  },
+  "waterfall": {
+   "p31": [
+    34038
+   ]
+  },
+  "sea": {
+   "p31": [
+    165
+   ]
+  },
+  "national park": {
+   "p31": [
+    46169
+   ]
+  },
+  "us national park": {
+   "p31": [
+    46169
+   ],
+   "place": [
+    30
+   ]
+  },
+  "university": {
+   "p31": [
+    3918
+   ]
+  },
+  "college": {
+   "p31": [
+    189004
+   ]
+  },
+  "airport": {
+   "p31": [
+    1248784
+   ]
+  },
+  "stadium": {
+   "p31": [
+    483110
+   ]
+  },
+  "museum": {
+   "p31": [
+    33506
+   ]
+  },
+  "castle": {
+   "p31": [
+    23413
+   ]
+  },
+  "bridge": {
+   "p31": [
+    12280
+   ]
+  },
+  "language": {
+   "p31": [
+    34770
+   ]
+  },
+  "programming language": {
+   "p31": [
+    9143
+   ]
+  },
+  "currency": {
+   "p31": [
+    8142
+   ]
+  },
+  "religion": {
+   "p31": [
+    9174
+   ]
+  },
+  "film": {
+   "p31": [
+    11424
+   ]
+  },
+  "movie": {
+   "p31": [
+    11424
+   ]
+  },
+  "feature film": {
+   "p31": [
+    11424
+   ]
+  },
+  "animated film": {
+   "p31": [
+    202866
+   ]
+  },
+  "animated movie": {
+   "p31": [
+    202866
+   ]
+  },
+  "tv show": {
+   "p31": [
+    5398426,
+    15416
+   ]
+  },
+  "tv series": {
+   "p31": [
+    5398426
+   ]
+  },
+  "television show": {
+   "p31": [
+    5398426,
+    15416
+   ]
+  },
+  "television series": {
+   "p31": [
+    5398426
+   ]
+  },
+  "sitcom": {
+   "p31": [
+    5398426
+   ]
+  },
+  "video game": {
+   "p31": [
+    7889
+   ]
+  },
+  "game": {
+   "p31": [
+    7889
+   ],
+   "needs_rel": true
+  },
+  "song": {
+   "p31": [
+    7366,
+    134556
+   ]
+  },
+  "single": {
+   "p31": [
+    134556,
+    7366
+   ]
+  },
+  "album": {
+   "p31": [
+    482994
+   ]
+  },
+  "studio album": {
+   "p31": [
+    482994
+   ]
+  },
+  "book": {
+   "p31": [
+    571,
+    7725634
+   ]
+  },
+  "novel": {
+   "p31": [
+    8261,
+    7725634
+   ]
+  },
+  "poem": {
+   "p31": [
+    5185279
+   ]
+  },
+  "painting": {
+   "p31": [
+    3305213
+   ]
+  },
+  "opera": {
+   "p31": [
+    1344
+   ]
+  },
+  "musical": {
+   "p31": [
+    2743
+   ]
+  },
+  "band": {
+   "p31": [
+    215380
+   ]
+  },
+  "rock band": {
+   "p31": [
+    5741069
+   ]
+  },
+  "boy band": {
+   "p31": [
+    216337
+   ]
+  },
+  "character": {
+   "p31": [
+    95074
+   ]
+  },
+  "fictional character": {
+   "p31": [
+    95074
+   ]
+  },
+  "superhero": {
+   "p31": [
+    188784
+   ]
+  },
+  "person": {
+   "p31": [
+    5
+   ]
+  },
+  "someone": {
+   "p31": [
+    5
+   ]
+  },
+  "people": {
+   "p31": [
+    5
+   ]
+  },
+  "celebrity": {
+   "p31": [
+    5
+   ]
+  },
+  "team": {
+   "p31": [
+    12973014
+   ]
+  },
+  "sports team": {
+   "p31": [
+    12973014
+   ]
+  },
+  "club": {
+   "p31": [
+    476028,
+    12973014
+   ]
+  },
+  "football club": {
+   "p31": [
+    476028
+   ]
+  },
+  "soccer club": {
+   "p31": [
+    476028
+   ]
+  },
+  "soccer team": {
+   "p31": [
+    476028
+   ]
+  },
+  "league": {
+   "p31": [
+    623109
+   ]
+  },
+  "company": {
+   "p31": [
+    4830453,
+    6881511
+   ]
+  },
+  "business": {
+   "p31": [
+    4830453
+   ]
+  },
+  "airline": {
+   "p31": [
+    46970
+   ]
+  },
+  "car maker": {
+   "p31": [
+    786820
+   ]
+  },
+  "carmaker": {
+   "p31": [
+    786820
+   ]
+  },
+  "car manufacturer": {
+   "p31": [
+    786820
+   ]
+  },
+  "car company": {
+   "p31": [
+    786820
+   ]
+  },
+  "automaker": {
+   "p31": [
+    786820
+   ]
+  },
+  "car brand": {
+   "p31": [
+    786820
+   ]
+  },
+  "car model": {
+   "p31": [
+    3231690
+   ]
+  },
+  "magazine": {
+   "p31": [
+    41298
+   ]
+  },
+  "newspaper": {
+   "p31": [
+    11032
+   ]
+  },
+  "tv channel": {
+   "p31": [
+    2001305
+   ]
+  },
+  "website": {
+   "p31": [
+    35127
+   ]
+  },
+  "app": {
+   "p31": [
+    620615
+   ]
+  },
+  "war": {
+   "p31": [
+    198
+   ]
+  },
+  "battle": {
+   "p31": [
+    178561
+   ]
+  },
+  "planet": {
+   "p31": [
+    634
+   ]
+  },
+  "moon": {
+   "p31": [
+    2537
+   ]
+  },
+  "constellation": {
+   "p31": [
+    8928
+   ]
+  },
+  "galaxy": {
+   "p31": [
+    318
+   ]
+  },
+  "chemical element": {
+   "p31": [
+    11344
+   ]
+  },
+  "element": {
+   "p31": [
+    11344
+   ]
+  },
+  "mineral": {
+   "p31": [
+    7946
+   ],
+   "sub": true
+  },
+  "gemstone": {
+   "p31": [
+    83437
+   ],
+   "sub": true
+  },
+  "dog breed": {
+   "p31": [
+    39367
+   ]
+  },
+  "breed of dog": {
+   "p31": [
+    39367
+   ]
+  },
+  "cat breed": {
+   "p31": [
+    43577
+   ]
+  },
+  "horse breed": {
+   "p31": [
+    1160573
+   ]
+  },
+  "cheese": {
+   "p31": [
+    10943
+   ],
+   "sub": true
+  },
+  "dish": {
+   "p31": [
+    746549
+   ],
+   "sub": true
+  },
+  "food": {
+   "p31": [
+    2095
+   ],
+   "sub": true
+  },
+  "fruit": {
+   "p31": [
+    1364
+   ],
+   "sub": true
+  },
+  "vegetable": {
+   "p31": [
+    11004
+   ],
+   "sub": true
+  },
+  "dessert": {
+   "p31": [
+    182940
+   ],
+   "sub": true
+  },
+  "soup": {
+   "p31": [
+    41415
+   ],
+   "sub": true
+  },
+  "sauce": {
+   "p31": [
+    178359
+   ],
+   "sub": true
+  },
+  "bread": {
+   "p31": [
+    7802
+   ],
+   "sub": true
+  },
+  "pasta": {
+   "p31": [
+    178
+   ],
+   "sub": true
+  },
+  "cocktail": {
+   "p31": [
+    134768
+   ],
+   "sub": true
+  },
+  "sport": {
+   "p31": [
+    349
+   ],
+   "sub": true
+  },
+  "dance": {
+   "p31": [
+    11639
+   ],
+   "sub": true
+  },
+  "musical instrument": {
+   "p31": [
+    34379
+   ],
+   "sub": true
+  },
+  "instrument": {
+   "p31": [
+    34379
+   ],
+   "sub": true
+  },
+  "music genre": {
+   "p31": [
+    188451
+   ],
+   "sub": true
+  },
+  "genre of music": {
+   "p31": [
+    188451
+   ],
+   "sub": true
+  },
+  "board game": {
+   "p31": [
+    131436
+   ]
+  },
+  "card game": {
+   "p31": [
+    142714
+   ]
+  },
+  "holiday": {
+   "p31": [
+    1445650
+   ]
+  },
+  "painter": {
+   "occ": [
+    1028181
+   ]
+  },
+  "artist": {
+   "occ": [
+    483501
+   ]
+  },
+  "sculptor": {
+   "occ": [
+    1281618
+   ]
+  },
+  "actor": {
+   "occ": [
+    33999
+   ]
+  },
+  "actress": {
+   "occ": [
+    33999
+   ]
+  },
+  "singer": {
+   "occ": [
+    177220
+   ]
+  },
+  "rapper": {
+   "occ": [
+    2252262
+   ]
+  },
+  "musician": {
+   "occ": [
+    639669
+   ]
+  },
+  "composer": {
+   "occ": [
+    36834
+   ]
+  },
+  "writer": {
+   "occ": [
+    36180
+   ]
+  },
+  "author": {
+   "occ": [
+    36180
+   ]
+  },
+  "novelist": {
+   "occ": [
+    6625963
+   ]
+  },
+  "poet": {
+   "occ": [
+    49757
+   ]
+  },
+  "politician": {
+   "occ": [
+    82955
+   ]
+  },
+  "scientist": {
+   "occ": [
+    901
+   ]
+  },
+  "physicist": {
+   "occ": [
+    169470
+   ]
+  },
+  "chemist": {
+   "occ": [
+    593644
+   ]
+  },
+  "mathematician": {
+   "occ": [
+    170790
+   ]
+  },
+  "astronomer": {
+   "occ": [
+    11063
+   ]
+  },
+  "philosopher": {
+   "occ": [
+    4964182
+   ]
+  },
+  "inventor": {
+   "occ": [
+    205375
+   ]
+  },
+  "architect": {
+   "occ": [
+    42973
+   ]
+  },
+  "astronaut": {
+   "occ": [
+    11631
+   ]
+  },
+  "explorer": {
+   "occ": [
+    11900058
+   ]
+  },
+  "film director": {
+   "occ": [
+    2526255
+   ]
+  },
+  "director": {
+   "occ": [
+    2526255
+   ]
+  },
+  "comedian": {
+   "occ": [
+    245068
+   ]
+  },
+  "youtuber": {
+   "occ": [
+    17125263
+   ]
+  },
+  "model": {
+   "occ": [
+    4610556
+   ]
+  },
+  "chef": {
+   "occ": [
+    3499072
+   ]
+  },
+  "fashion designer": {
+   "occ": [
+    3501317
+   ]
+  },
+  "athlete": {
+   "occ": [
+    2066131
+   ]
+  },
+  "basketball player": {
+   "occ": [
+    3665646
+   ]
+  },
+  "soccer player": {
+   "occ": [
+    937857
+   ]
+  },
+  "footballer": {
+   "occ": [
+    937857
+   ]
+  },
+  "tennis player": {
+   "occ": [
+    10833314
+   ]
+  },
+  "baseball player": {
+   "occ": [
+    10871364
+   ]
+  },
+  "american football player": {
+   "occ": [
+    19204627
+   ]
+  },
+  "football player": {
+   "occ": [
+    19204627,
+    937857
+   ]
+  },
+  "hockey player": {
+   "occ": [
+    11774891
+   ]
+  },
+  "ice hockey player": {
+   "occ": [
+    11774891
+   ]
+  },
+  "boxer": {
+   "occ": [
+    11338576
+   ]
+  },
+  "racing driver": {
+   "occ": [
+    378622
+   ]
+  },
+  "f1 driver": {
+   "occ": [
+    10841764
+   ]
+  },
+  "formula 1 driver": {
+   "occ": [
+    10841764
+   ]
+  },
+  "golfer": {
+   "occ": [
+    11303721
+   ]
+  },
+  "swimmer": {
+   "occ": [
+    10843402
+   ]
+  },
+  "gymnast": {
+   "occ": [
+    16947675
+   ]
+  },
+  "wrestler": {
+   "occ": [
+    13474373
+   ]
+  }
+ },
+ "places": {
+  "us": 30,
+  "u s": 30,
+  "usa": 30,
+  "u s a": 30,
+  "united states": 30,
+  "america": 30,
+  "the us": 30,
+  "uk": 145,
+  "u k": 145,
+  "britain": 145,
+  "great britain": 145,
+  "united kingdom": 145,
+  "europe": 46,
+  "asia": 48,
+  "africa": 15,
+  "north america": 49,
+  "south america": 18,
+  "oceania": 55643,
+  "antarctica": 51,
+  "the americas": 828,
+  "americas": 828,
+  "latin america": 12585,
+  "central america": 27611,
+  "caribbean": 664609,
+  "middle east": 7204,
+  "scandinavia": 21195,
+  "the middle east": 7204,
+  "england": 21,
+  "scotland": 22,
+  "wales": 25,
+  "ireland": 27,
+  "france": 142,
+  "germany": 183,
+  "italy": 38,
+  "spain": 29,
+  "portugal": 45,
+  "netherlands": 55,
+  "belgium": 31,
+  "switzerland": 39,
+  "austria": 40,
+  "sweden": 34,
+  "norway": 20,
+  "denmark": 35,
+  "finland": 33,
+  "iceland": 189,
+  "poland": 36,
+  "czech republic": 213,
+  "hungary": 28,
+  "greece": 41,
+  "turkey": 43,
+  "russia": 159,
+  "ukraine": 212,
+  "romania": 218,
+  "japan": 17,
+  "china": 148,
+  "south korea": 884,
+  "india": 668,
+  "pakistan": 843,
+  "thailand": 869,
+  "vietnam": 881,
+  "philippines": 928,
+  "indonesia": 252,
+  "malaysia": 833,
+  "australia": 408,
+  "new zealand": 664,
+  "canada": 16,
+  "mexico": 96,
+  "brazil": 155,
+  "argentina": 414,
+  "chile": 298,
+  "peru": 419,
+  "colombia": 739,
+  "cuba": 241,
+  "jamaica": 766,
+  "egypt": 79,
+  "morocco": 1028,
+  "nigeria": 1033,
+  "south africa": 258,
+  "ethiopia": 115,
+  "kenya": 114,
+  "israel": 801,
+  "iran": 794,
+  "lebanon": 822,
+  "taiwan": 865,
+  "singapore": 334,
+  "texas": 1439,
+  "california": 99,
+  "florida": 812,
+  "new york": 1384
+ },
+ "continents": {
+  "46": [
+   46
+  ],
+  "48": [
+   48
+  ],
+  "15": [
+   15
+  ],
+  "49": [
+   49,
+   27611,
+   664609
+  ],
+  "18": [
+   18
+  ],
+  "55643": [
+   55643,
+   538,
+   3960
+  ],
+  "51": [
+   51
+  ],
+  "828": [
+   49,
+   18,
+   27611,
+   664609,
+   828
+  ],
+  "5401": [
+   46,
+   48
+  ]
+ },
+ "continent_alias": {
+  "538": 55643,
+  "3960": 55643,
+  "27611": 49,
+  "664609": 49
+ },
+ "regions": {
+  "12585": "latin",
+  "7204": "mideast",
+  "21195": "nordic"
+ },
+ "demonyms": {
+  "american": "United States",
+  "u s": "United States",
+  "us": "United States",
+  "british": "United Kingdom",
+  "english": "England",
+  "scottish": "Scotland",
+  "welsh": "Wales",
+  "irish": "Ireland",
+  "french": "France",
+  "german": "Germany",
+  "italian": "Italy",
+  "spanish": "Spain",
+  "portuguese": "Portugal",
+  "dutch": "Netherlands",
+  "belgian": "Belgium",
+  "swiss": "Switzerland",
+  "austrian": "Austria",
+  "swedish": "Sweden",
+  "norwegian": "Norway",
+  "danish": "Denmark",
+  "finnish": "Finland",
+  "icelandic": "Iceland",
+  "polish": "Poland",
+  "czech": "Czech Republic",
+  "hungarian": "Hungary",
+  "greek": "Greece",
+  "turkish": "Turkey",
+  "russian": "Russia",
+  "ukrainian": "Ukraine",
+  "romanian": "Romania",
+  "japanese": "Japan",
+  "chinese": "China",
+  "korean": "South Korea",
+  "south korean": "South Korea",
+  "indian": "India",
+  "pakistani": "Pakistan",
+  "thai": "Thailand",
+  "vietnamese": "Vietnam",
+  "filipino": "Philippines",
+  "indonesian": "Indonesia",
+  "malaysian": "Malaysia",
+  "australian": "Australia",
+  "new zealand": "New Zealand",
+  "canadian": "Canada",
+  "mexican": "Mexico",
+  "brazilian": "Brazil",
+  "argentine": "Argentina",
+  "argentinian": "Argentina",
+  "chilean": "Chile",
+  "peruvian": "Peru",
+  "colombian": "Colombia",
+  "cuban": "Cuba",
+  "jamaican": "Jamaica",
+  "egyptian": "Egypt",
+  "moroccan": "Morocco",
+  "nigerian": "Nigeria",
+  "south african": "South Africa",
+  "ethiopian": "Ethiopia",
+  "kenyan": "Kenya",
+  "israeli": "Israel",
+  "iranian": "Iran",
+  "persian": "Iran",
+  "lebanese": "Lebanon",
+  "taiwanese": "Taiwan",
+  "singaporean": "Singapore"
+ },
+ "continent_adj": {
+  "european": 46,
+  "asian": 48,
+  "african": 15,
+  "north american": 49,
+  "south american": 18,
+  "oceanian": 55643,
+  "latin american": 12585,
+  "caribbean": 664609,
+  "middle eastern": 7204,
+  "scandinavian": 21195,
+  "nordic": 21195,
+  "central american": 27611
+ },
+ "region_members": {
+  "12585": [
+   "Mexico",
+   "Guatemala",
+   "Honduras",
+   "El Salvador",
+   "Nicaragua",
+   "Costa Rica",
+   "Panama",
+   "Cuba",
+   "Dominican Republic",
+   "Puerto Rico",
+   "Colombia",
+   "Venezuela",
+   "Ecuador",
+   "Peru",
+   "Bolivia",
+   "Brazil",
+   "Paraguay",
+   "Uruguay",
+   "Argentina",
+   "Chile",
+   "Haiti"
+  ],
+  "7204": [
+   "Bahrain",
+   "Cyprus",
+   "Egypt",
+   "Iran",
+   "Iraq",
+   "Israel",
+   "Jordan",
+   "Kuwait",
+   "Lebanon",
+   "Oman",
+   "Qatar",
+   "Saudi Arabia",
+   "Syria",
+   "Turkey",
+   "United Arab Emirates",
+   "Yemen",
+   "State of Palestine"
+  ],
+  "21195": [
+   "Denmark",
+   "Norway",
+   "Sweden",
+   "Finland",
+   "Iceland"
+  ]
+ },
+ "sports": {
+  "baseball": "baseball",
+  "basketball": "basketball",
+  "soccer": "association football",
+  "football": "association football",
+  "american football": "American football",
+  "nfl": "American football",
+  "hockey": "ice hockey",
+  "ice hockey": "ice hockey",
+  "cricket": "cricket",
+  "rugby": "rugby union",
+  "rugby union": "rugby union",
+  "rugby league": "rugby league",
+  "volleyball": "volleyball",
+  "handball": "handball",
+  "water polo": "water polo",
+  "lacrosse": "lacrosse",
+  "netball": "netball",
+  "field hockey": "field hockey",
+  "softball": "softball",
+  "australian rules football": "Australian rules football"
+ },
+ "leagues": {
+  "nba": "National Basketball Association",
+  "nfl": "National Football League",
+  "mlb": "Major League Baseball",
+  "nhl": "National Hockey League",
+  "mls": "Major League Soccer",
+  "wnba": "Women's National Basketball Association",
+  "epl": "Premier League",
+  "premier league": "Premier League",
+  "la liga": "La Liga",
+  "serie a": "Serie A",
+  "bundesliga": "Bundesliga",
+  "ligue 1": "Ligue 1",
+  "ipl": "Indian Premier League",
+  "f1": "Formula One",
+  "formula 1": "Formula One"
+ },
+ "orgs": {
+  "eu": "European Union",
+  "european union": "European Union",
+  "nato": "NATO",
+  "un": "United Nations",
+  "united nations": "United Nations",
+  "g7": "G7",
+  "g20": "G20",
+  "opec": "OPEC",
+  "asean": "ASEAN",
+  "commonwealth": "Commonwealth of Nations",
+  "commonwealth of nations": "Commonwealth of Nations",
+  "african union": "African Union",
+  "brics": "BRICS",
+  "schengen area": "Schengen Area",
+  "eurozone": "eurozone",
+  "arab league": "Arab League",
+  "mercosur": "Mercosur"
+ },
+ "known_qids": {
+  "_doc": "well-known items resolved by QID, so a missing row in a partial table does not block the query",
+  "baseball": 5369,
+  "basketball": 5372,
+  "association football": 2736,
+  "american football": 41323,
+  "ice hockey": 41466,
+  "cricket": 5375,
+  "rugby union": 5849,
+  "rugby league": 10962,
+  "volleyball": 1734,
+  "handball": 8418,
+  "water polo": 7707,
+  "field hockey": 1455,
+  "national basketball association": 155223,
+  "national football league": 1215884,
+  "major league baseball": 1163715,
+  "national hockey league": 1215892,
+  "major league soccer": 18543,
+  "premier league": 9448,
+  "la liga": 324867,
+  "serie a": 15804,
+  "bundesliga": 82595,
+  "ligue 1": 13394,
+  "european union": 458,
+  "nato": 7184,
+  "united nations": 1065,
+  "g7": 1953,
+  "g20": 19771,
+  "opec": 7795,
+  "asean": 7768,
+  "commonwealth of nations": 7785,
+  "african union": 7159
+ }
+}

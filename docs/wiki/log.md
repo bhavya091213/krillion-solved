@@ -147,3 +147,14 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   ([adaptive-guessing](experiments/adaptive-guessing.md)); falls back to the fixed order on any
   error. Live check, day 158, fifth and last signed-out replay, 16 tries: 595 (7 deep cuts),
   better than 99.76%. Fixed order the same day: 545.
+- [off-topic-guesses](experiments/off-topic-guesses.md): "breed of dog" guessing birds is the tier
+  model over-rating answers from broad neighbour lists. Eight gate-style fixes were null or
+  negative; recommended fix is four new tier-model features (gap to top neighbour, in top-1 list,
+  in top-3 list, list-size ratio).
+- [ranker16](experiments/ranker16.md): LABEL LEAK FOUND. The count features `n_common`, `n_rare`,
+  `n_deep`, `n_kr`, `share_common`, `share_kr`, `log_np` are leave-one-out over all dev prompts, so
+  a row's own label can be read back; cross-fitting by fold does not remove it. Offline points2
+  numbers are inflated (without those features: mean game 270 -> 253 at 6 tries) and live play has
+  a train/serve mismatch. `accept.py` has the same issue. Like for like without the leaky features,
+  training on hard rows adds about +20 mean game; P(>=500) within noise. Fix pending: per-fold
+  counts that exclude the evaluated fold.

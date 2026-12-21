@@ -179,3 +179,15 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   normalised terms in gates (default 8.5M; word 6.9M; food-brand 8.5M; long tail 3.9M; low value
   7.0M), all but low value embedded. Krillion coverage on dev 81.9% -> 87.5% with gates chosen per
   prompt (89.9% with everything open); deep cut 38.7% -> 46.1%. Not yet used by the live solver.
+- [wikidata](experiments/wikidata.md): streaming extractor works on the dump while it downloads
+  (13,500 entities/s; full dump about 2.5 h). Compact Parquet table: labels, aliases, sitelinks,
+  about 45 properties, plus a class-tree side table. Query layer `scripts/wikidata/wd.py`
+  (`find_class`, `instances_of`, filters, top-N within a group). At 57% of the dump: top-5
+  countries by population per continent works with a first-continent rule; 573 dog breeds;
+  positions by sport work. Known gaps: band members need P527 (schema v2), taxa need complete
+  parent chains, some class words pick the wrong sense. Class recall for "country" 0.69,
+  precision 0.006: a class must be combined with popularity and the prompt's rules.
+- The app restart on 2026-12-20 damaged 67 MB of the raw dump at the resume point (file bytes
+  47,543,222,272-47,610,315,263). The range was re-fetched to a separate patch file and
+  decompresses cleanly; the raw file is to be patched once the download completes, before the
+  schema v2 extraction.

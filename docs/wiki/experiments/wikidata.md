@@ -62,6 +62,10 @@ range, row counts and write time of each, the last throughput snapshot, and `don
 
     .venv\Scripts\python.exe scripts\wikidata\extract.py --follow --workers 3
 
+Check progress: last lines of `logs\extract.log` (a `progress {...}` line every minute, `waiting for
+download` every 10th poll, `wrote part-NNNNN` per shard) or `table\progress.json`. Stop it by killing the
+process tree; restart with the same command (it resumes from `progress.json`).
+
 - One process reads the file in 4 MiB pieces and decompresses with `zlib.decompressobj(31)`; the dump is a
   multi-member gzip, so a new decompressor starts at each member end. Complete lines are cut into ~16 MiB
   blobs; a trailing partial line (or partial deflate block at the current end of a growing file) is held back.
@@ -77,7 +81,43 @@ range, row counts and write time of each, the last throughput snapshot, and `don
   Tested: an interrupted run (100k + 30k lines) and a fresh run produce the identical QID sequence.
 - `WD_TABLE_DIR` overrides the output folder (used for tests).
 
-THROUGHPUT_PLACEHOLDER
+- Fast resume: at every gzip member that starts on a line boundary (members are ~150-300 MB compressed;
+  the dump separates them with 22-byte members holding `,\n`) the streamer records `(offset, lines before)`
+  in `progress.json` `checkpoints`. A restart seeks to the last checkpoint at or before `lines_done` and only
+  skips the remainder (tested: resumed run continues the identical QID sequence). Without checkpoints (the
+  first run, before this was added) a restart decompresses from byte 0 at ~26 MB/s.
+- Corruption: on a zlib error the streamer logs the offset, keeps the complete lines already decompressed,
+  drops the truncated last line, scans forward for the next gzip member header that decompresses cleanly
+  and continues (`stats.resyncs` in `progress.json`).
+
+**Known corruption in the downloaded file.** The member starting at byte 47,535,037,811 fails with
+"invalid stored block lengths" about 8 MB in (reproducible from a clean decompressor at the member start,
+so it is in the file, not a read race). The extractor resyncs at 47,657,297,450 and loses ~115 MB of
+compressed data (on the order of 100k entities). The members after it decompress cleanly. The likely cause is
+a glitch in the download (for example a resumed transfer); the range could be re-fetched with an HTTP range
+request into a separate file, which this agent did not do (no writes to the raw file allowed).
+
+### Throughput
+
+| setting | compressed MB/s | entities/s |
+|---|---|---|
+| decompression only, idle disk | ~54 | - |
+| decompression only while curl writes to the same HDD (restart skip) | ~26 | - |
+| 1 parser worker, first 20k (heaviest) entities | 10.6 | 1,700 |
+| 3 workers, first version (main process rebuilt tables, 1 core saturated) | 9-12 | 3,000-7,000 |
+| 3 workers, final version (tables built in workers), 47 -> 89 GB | **17.9** | **13,500** |
+
+orjson parsing is ~92 MB/s of decompressed JSON per worker; the per-entity extraction is cheap (~3%).
+The main process (decompression + inter-process transfer) sits at ~1 core and the shared spinning disk is
+~97% busy, so more workers would not help much. Full dump at the measured rate: 157.9 GB / 17.9 MB/s
+≈ 2.5 h of processing. In practice it is bound by the download (~4.4-4.7 MB/s): at 02:58 the extractor had
+caught up with the file (89.4 GB) and follows it; the remaining ~68 GB arrive in about 4-4.5 hours, and the
+extractor finishes minutes after the last byte.
+
+State at 03:13: 136 shards, ~60 million kept items, ~10 million aux stubs, 2.2 GB of Parquet
+(~38 bytes per item). The dump is not ordered by QID: it is a concatenation of gzip members, each spanning
+the whole id range, so the part on disk is a sample of all items, not the "notable head". Expect every check
+below to improve roughly in proportion to the share of the file processed (~57% at the time of writing).
 
 ## Query layer (`wd.py`)
 
@@ -97,8 +137,122 @@ ranks the matches by transitive instance count (taxon descendants for a taxon). 
 per shard and cached (`table/keys/`); lookups are Arrow hash joins, so the full dump does not need a
 Python dict of 100M+ keys.
 
-DEMO_PLACEHOLDER
+## Demonstration checks (57.0M items, ~57% of the dump)
 
-COVERAGE_PLACEHOLDER
+`scripts/wikidata/demo.py`, full output in `data/experiments/wikidata/demo.json`. General knowledge, not
+game answers.
 
-GAPS_PLACEHOLDER
+**Five most populous countries per continent** (living sovereign states = P31 Q3624078 without P576;
+population = preferred-rank P1082). Only 120 living sovereign states are in the processed part yet, so
+some continents miss big countries (no Egypt / DR Congo in Africa, no Mexico / Canada in North America).
+Grouping by every P30 value puts transcontinental countries everywhere: the United States shows up in
+Asia and Insular Oceania (Hawaii), Turkey in Europe, Italy in Africa (Lampedusa). Taking only the first
+P30 value (preferred rank first: `top_n_by_group(..., first_only=True)`) fixes most of this:
+
+- Europe: Russia, Germany, United Kingdom, Italy, Ukraine
+- Asia: China, India, Indonesia, Pakistan, Philippines
+- South America: Brazil, Colombia, Argentina, Peru, Venezuela
+- Africa (Q15): Nigeria, Ethiopia, South Africa, Kenya, Uganda
+- North America: United States, Guatemala, Cuba, Dominican Republic, Honduras
+- Oceania (Q55643): Australia, Papua New Guinea, New Zealand, Solomon Islands, Samoa
+
+Remaining quirk: Oceania is split across Q55643 Oceania, Q538 Insular Oceania and Q3960 Australia
+(continent); a continent alias map (Q538, Q3960 -> Q55643; Q5401 Eurasia -> Europe and Asia) is needed
+before answering "top N in its continent". Population is one value per item (preferred rank, else the most
+recent point in time), so the many dated census values are not a problem.
+
+**Dog breeds** (instances of Q39367, transitive): 573 so far; top by sitelinks include German Shepherd,
+Chihuahua, Bulldog, Dachshund, Rottweiler, Siberian Husky, Great Dane, Border Collie (mixed with odd
+entries such as "Renascence Bulldogge" whose sitelink count is inflated).
+
+**Position played (P413) by sport** (sport = P641 of the position item): association football
+(midfielder, goalkeeper, wing half, full-back, centre-back), ice hockey (defenseman, forward), basketball
+(point guard, center), baseball (pitcher, outfielder), American football (wide receiver, linebacker). Some of
+the most frequent positions (e.g. Q336286, Q280658) are not yet in the processed part, so they print as QIDs.
+`find_class("playing position")` returns nothing yet: the class item is not in the processed part. The
+direct route works now: the set of P413 values is the set of playing positions.
+
+**Members of the Beatles**: only Paul McCartney and Stuart Sutcliffe (people with P463 = Q1299). Wikidata
+models band membership mainly on the band item (P527 has part / P150), which the schema does not extract;
+P527 should be added in the next schema version.
+
+**Films directed by Christopher Nolan** (P57 = Q25191, P31 under film): Following (1998), Memento (2000),
+The Prestige (2006), The Dark Knight (2008), Inception (2010), Quay (2015, a short), Dunkirk (2017),
+Oppenheimer (2023); the others are in the unprocessed part.
+
+**find_class**: country -> Q6256 country (3,252 instances), then Q3624078 sovereign state; dog breed ->
+Q39367; kitchen utensil -> Q3773693 (182), then Q1521410 kitchenware (431); musical instrument -> Q34379
+(3,319); fruit -> Q1364 (151).
+
+## Coverage against the game (dev prompts, 59.4M items, ~57% of the dump)
+
+`scripts/wikidata/coverage.py` -> `data/experiments/wikidata/coverage.json`. An answer is covered when its
+`norm_key` (or a singular / plural variant) equals the key of some kept item's label, alias or enwiki title.
+Counted per (prompt, answer) occurrence; 1,274 dev prompts.
+
+| tier | n | exact | + plural |
+|---|---|---|---|
+| plankton | 6,516 | 0.936 | 0.940 |
+| schooler | 25,526 | 0.856 | 0.866 |
+| rare | 110,075 | 0.707 | 0.722 |
+| deep cut | 1,881,991 | 0.383 | 0.390 |
+| Krillion | 1,628 | 0.663 | 0.671 |
+| rare + deep cut + Krillion | 1,993,694 | 0.401 | 0.408 |
+
+At 30% of the dump the same numbers were rare 0.57, deep cut 0.27, Krillion 0.52, so they are still
+climbing. Deep cuts are dominated by a few prompts with very long lists (spelling and wordplay prompts whose
+answers are ordinary words, which Wikidata does not cover).
+
+**Head nouns.** The 20 most frequent THINGs among "type" and "fact" prompts (`prompt_parser.parse`), the
+`find_class` top class, recall = mean share of a prompt's accepted answers that are members of the class
+(transitive P31/P279; taxon descendants via P171), precision = mean share of the class's member keys that are
+accepted answers (a lower bound: the game's lists are not exhaustive).
+
+| thing | prompts | top class | recall | precision | member keys |
+|---|---|---|---|---|---|
+| country | 54 | Q6256 country | 0.688 | 0.006 | 5,978 |
+| animal | 31 | Q729 animal (taxon) | 0.001 | 0.000 | 1,754 |
+| city | 18 | Q1549591 big city | 0.214 | 0.025 | 5,584 |
+| sport | 14 | Q349 sport | 0.081 | 0.009 | 2,744 |
+| language | 8 | Q34770 language | 0.600 | 0.013 | 18,035 |
+| term | 6 | Q33104279 philosophical concept | 0.001 | 0.003 | 823 |
+| mammal | 5 | none yet | - | - | - |
+| someone | 5 | none (not a class) | - | - | - |
+| movie | 4 | Q11424 film | 0.492 | 0.003 | 212,522 |
+| chemical element | 4 | Q11344 chemical element | 0.599 | 0.058 | 583 |
+| job | 4 | Q12737077 occupation | 0.267 | 0.008 | 16,071 |
+| landmark | 4 | Q4895393 landmark | 0.000 | 0.000 | 82 |
+| us state | 3 | none yet | - | - | - |
+| fruit | 3 | Q1364 fruit | 0.106 | 0.073 | 309 |
+| vegetable | 3 | none yet | - | - | - |
+| way | 3 | Q79007 street (wrong sense) | 0.004 | 0.000 | 263,629 |
+| body part | 3 | Q16457828 body part | 0.000 | 0.000 | 48 |
+| song | 3 | Q88392887 part of a work (alias hit, >3M members, skipped) | 0 | 0 | 0 |
+| character | 3 | Q88392887 part of a work (alias hit) | 0 | 0 | 0 |
+| food | 3 | Q1422299 nutriment | 0.001 | 0.001 | 4,652 |
+
+Reading: classes that Wikidata models with P31 (country, language, film, chemical element, occupation) work
+already (recall 0.5-0.7 at 57% of the dump); precision is low by construction because the class holds
+thousands of members while the game accepts a few hundred, so the table must be combined with a popularity
+signal (`n_sitelinks`, pageviews) and the prompt's rules. Broken today: animals (taxa hang off P171 and
+the chains break where an intermediate taxon is not yet processed; common names are in P1843, which the key
+index does not include yet), generic or ambiguous heads ("term", "way", "someone", "food", "body part"), and
+alias hits on very broad classes ("song", "character").
+
+## Known gaps and next steps
+
+- The file is still downloading; everything above is on ~57% of it. Rerun `demo.py` and `coverage.py` when
+  `progress.json` says `done`.
+- One corrupt member (~115 MB compressed) at 47.54 GB is skipped; re-fetch that byte range if it matters.
+- Schema v2 should add P527 has part (band members, components), P150 (subdivisions), P2048 height and
+  English P1843 names in the key index; a schema change means a fresh extraction (~2.5 h once the file is
+  complete) into a new folder.
+- Continent alias map (Oceania variants, Eurasia) and "first P30 only" for top-N-by-continent prompts.
+- `find_class` needs sense control: prefer classes whose members overlap the candidate pool, and skip
+  disambiguation-like alias hits; head nouns such as "animal" should map to a taxon (P171 descent) plus
+  P1843 common names.
+- Memory: loading every column of the full table is ~10-15 GB; use `WD.load(props=[...])` or
+  `min_sitelinks=1` for the live solver. Name keys are cached per shard (first load after new shards pays
+  ~3 s per shard).
+- Test folders from the throughput runs (`D:\Data\krillion-solved\wikidata\test_table*`) can be moved to
+  a backup folder; nothing reads them.

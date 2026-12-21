@@ -15,7 +15,7 @@ and another on "a playing position in any professional sport". Wikidata holds ex
 |---|---|
 | `scripts/wikidata/extract.py` | streaming, resumable extractor (CLI) |
 | `scripts/wikidata/wd_schema.py` | paths, property lists, unit tables, Arrow schemas |
-| `scripts/wikidata/wd_stream.py` | gzip line streamer (growing file, multi-member gzip, skip-on-resume) |
+| `scripts/wikidata/wd_stream.py` | gzip line streamer (growing file, multi-member gzip, skip-on-resume, patch overlay) |
 | `scripts/wikidata/wd_parse.py` | entity JSON -> row (runs in the parser workers; builds Arrow tables there) |
 | `scripts/wikidata/wd_shards.py` | shard accumulation, atomic Parquet writes, `progress.json` |
 | `scripts/wikidata/wd.py` | query layer (`WD.load`, `by_label`, `subclasses`, `instances_of`, `members`, filters, `find_class`) |
@@ -239,14 +239,73 @@ the chains break where an intermediate taxon is not yet processed; common names 
 index does not include yet), generic or ambiguous heads ("term", "way", "someone", "food", "body part"), and
 alias hits on very broad classes ("song", "character").
 
+## Schema v2
+
+A second extraction, in its own folder, so v1 (`table\`) stays untouched and keeps serving `scripts/facts/`.
+
+| | v1 | v2 |
+|---|---|---|
+| folder | `wikidata\table\` | `wikidata\table_v2\` |
+| log | `logs\extract.log` | `logs\extract_v2.log` (+ `extract_v2.stdout.txt` / `.stderr.txt` from the background launch) |
+| progress | `table\progress.json` | `table_v2\progress.json` (`"schema": "v2"`, `"patches"`) |
+
+Every v1 column is kept with the same type; v2 adds:
+
+| column | type | content |
+|---|---|---|
+| P527 has part, P150 contains administrative unit | list<uint32> | capped at **300** values (a band's members, a country's regions) |
+| P47 shares border with, P38 currency, P1622 driving side, P206 located next to body of water, P39 position held, P1344 participant in, P272 production company, P400 platform, P449 original broadcaster, P264 record label | list<uint32> | capped at 30 |
+| P2048 height, P2043 length | float64 | metres; m, cm, mm, km, ft, in, mi, yd, nautical mile are converted |
+| P2067 mass | float64 | kg; kg, g, mg, t, lb, oz are converted |
+| P1549 demonym | list<string> | English (`en`, `en-gb`, `en-us`) strings only |
+
+Quantities in a unit not in the table (and unitless values) are dropped, not guessed. In v2, P2044 elevation
+uses the same extended length table. Unit QIDs: Q11573 m, Q174728 cm, Q174789 mm, Q828224 km, Q3710 ft,
+Q218593 in, Q253276 mi, Q482798 yd, Q93318 nmi; Q11570 kg, Q41803 g, Q3241121 mg, Q191118 t, Q100995 lb,
+Q48013 oz (all but mi, yd, nmi checked against the labels in the v1 table).
+
+Name keys: on a v2 table the key index (`table_v2\keys\`) also holds the English P1843 common names, so
+`wd.by_label("house sparrow")`-style lookups resolve taxa by their common name. The schema version is chosen
+by `WD_SCHEMA` in `wd_schema.py`; `extract.py --schema v2` sets it before any import so the spawned parser
+workers inherit it. `extract.py` refuses to write into a folder whose `progress.json` holds another schema.
+
+### Patch overlay for the corrupt member
+
+The correct bytes of the corrupt member (file offsets 47,535,037,811 to 47,657,297,449 inclusive,
+122,259,639 bytes) were fetched again into `raw\patch-47535037811-47657297449.bin`. The raw file is never
+written: `--patch <start offset>:<path>` (repeatable) makes the reader (`wd_stream.OverlayFile`) serve bytes
+in `[start, start + size of the patch)` from the patch file and everything else from the raw file. The
+patches are recorded in `progress.json` and reused on a restart that does not repeat `--patch` (needed,
+because a resume checkpoint can lie after the patched range).
+
+Verification (`raw` alone still fails with "invalid stored block lengths"): the patch is exactly one gzip
+member, ending at the member end, 1.54 GB decompressed, 63,640 complete entity lines, none unparseable; the
+first line of the patch is complete JSON (Q42952271); its trailing fragment plus the 22-byte `,\n` member at
+47,657,297,450 in the raw file forms a complete entity (Q43505552); the first line of the next raw member
+(47,657,297,472) is complete JSON (Q43505564); overlay bytes at both edges equal raw | patch and patch | raw.
+The real streamer through the region with the overlay: 77,833 entity lines, 0 bad, no resync.
+
+### Running, resuming, checking
+
+    .venv\Scripts\python.exe scripts\wikidata\extract.py --schema v2 --follow --workers 3 --patch 47535037811:D:\Data\krillion-solved\wikidata\raw\patch-47535037811-47657297449.bin
+
+Resume: the same command (or without `--patch`: the recorded overlay is reused). Check: last lines of
+`logs\extract_v2.log` (`progress {...}` with `resyncs` that must stay `[]`), or `table_v2\progress.json`.
+Stop by killing the process tree.
+
+### Switching tables in `wd.py`
+
+`WD.load(table_dir=...)` accepts `"v1"` / `"table"`, `"v2"` / `"table_v2"` or a folder. Without it:
+environment `WD_TABLE` (same values), then `WD_TABLE_DIR` (a folder, as before), else **v2 when
+`table_v2\progress.json` says `done`, else v1**. `wd.schema` tells which one was loaded. Function names and
+return shapes are unchanged. `scripts/facts/fx_index.py` reads the v1 folder (`WD_TABLE_DIR`) directly.
+
 ## Known gaps and next steps
 
 - The file is still downloading; everything above is on ~57% of it. Rerun `demo.py` and `coverage.py` when
   `progress.json` says `done`.
-- One corrupt member (~115 MB compressed) at 47.54 GB is skipped; re-fetch that byte range if it matters.
-- Schema v2 should add P527 has part (band members, components), P150 (subdivisions), P2048 height and
-  English P1843 names in the key index; a schema change means a fresh extraction (~2.5 h once the file is
-  complete) into a new folder.
+- One corrupt member (~115 MB compressed) at 47.54 GB is skipped by v1; v2 reads it from the re-fetched
+  patch (see Schema v2).
 - Continent alias map (Oceania variants, Eurasia) and "first P30 only" for top-N-by-continent prompts.
 - `find_class` needs sense control: prefer classes whose members overlap the candidate pool, and skip
   disambiguation-like alias hits; head nouns such as "animal" should map to a taxon (P171 descent) plus

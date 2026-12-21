@@ -231,6 +231,60 @@ def test_load_is_fast_and_tries_default() -> None:
     assert ms < 1000
 
 
+def points5_prep(seed: int) -> dict:
+    """A points5_rulefirst.adaptive_prep()-shaped round on the synthetic rows (kind points5, learned update of the
+    dev-only pack, a stored fixed order that opens with a lower-ranked passer)."""
+    prep = synthetic_prep(seed)
+    e = prep["Q"] @ np.array([0.0, 26.1, 60.0, 85.0, 100.0])
+    passers = [int(j) for j in np.argsort(-e, kind="stable") if prep["ok"][j]]
+    fixed = np.array([passers[3]] + passers[:3] + passers[4:TRIES + 1], np.int64)
+    return {**prep, "answers": [f"zz-p5-{seed}-{i}" for i in range(N_ROWS)], "mode": "learned", "kind": "points5",
+            "history": "dev", "first": int(fixed[0]), "fixed": fixed}
+
+
+def test_points5_adaptive_end_to_end() -> None:
+    import points5_adaptive_play as AP5
+    text, answers = dev_answers()
+    preps = {rid: points5_prep(seed) for rid, seed in (("q1", 11), ("q2", 12), ("q3", 13))}
+    paths = {}
+    for rid, pp in preps.items():
+        st = AP5.start_from(pp)
+        rows, g = [], AP5.next_guess(st, None)
+        while g is not None:
+            rows.append(st["last"])
+            g = AP5.next_guess(st, "rejected")
+        paths[rid] = rows
+        assert rows[0] == pp["first"], "first adaptive guess must be the fixed first guess"
+        assert len(rows) == TRIES and len(set(rows)) == TRIES and all(pp["ok"][j] for j in rows)
+    preps["q1"]["answers"][paths["q1"][2]] = answers[0]  # accepted on the 3rd adaptive guess
+    fixed_real = answers[1]
+    guesses = {rid: [preps[rid]["answers"][paths[rid][0]], f"zz-fixed-{rid}-1", fixed_real] for rid in preps}
+    path = OUT / "play_adaptive.points5.adaptive.npz"
+    AP5.dump(preps, path)
+    rounds = [dict(id=rid, text=f"{text} [{rid}]", accepted=set(answers), limit=TRIES) for rid in preps]
+    play._click_if_visible = lambda *a, **k: False
+    adaptive, tries = play.load_adaptive(path, None, None)
+    assert adaptive is not None and tries == TRIES and adaptive.AP is AP5, "points5 file not routed to points5"
+    real_next = AP5.next_guess
+
+    def flaky(state, reply):
+        if state is adaptive.states.get("q3") and reply == "rejected":
+            raise RuntimeError("simulated failure")
+        return real_next(state, reply)
+
+    adaptive.AP = type("AP5shim", (), {"start_from": staticmethod(AP5.start_from), "next_guess": staticmethod(flaky)})
+    rec = FakeRecorder(rounds)
+    page = FakePage(rounds, rec)
+    play.play(page, rec, guesses, tries, adaptive)
+    log = page.log
+    texts = {rid: [t for t, _ in log[rid]] for rid in log}
+    assert texts["q1"] == [preps["q1"]["answers"][j] for j in paths["q1"][:3]] and log["q1"][-1][1], texts["q1"]
+    assert texts["q2"] == [preps["q2"]["answers"][j] for j in paths["q2"]] and not any(ok for _, ok in log["q2"])
+    assert texts["q3"] == guesses["q3"] and log["q3"][-1][1] and "q3" in adaptive.fallback, texts["q3"]
+    ms = [m for st in adaptive.states.values() for m in st["ms"]]
+    print(f"points5 next_guess: max {max(ms):.1f} ms over {len(ms)} calls")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     for name, fn in list(globals().items()):

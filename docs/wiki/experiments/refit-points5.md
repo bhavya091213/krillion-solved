@@ -182,3 +182,107 @@ don't mix them (the current live pack does: candidates from all prompts, tier co
 `points5_serve.py` (serving training, `Scorer`, smoke). Data: `data/live/points5/rows_*.npz`, `oof_*.npz`,
 `hard_*.npy`, `era_baseline.json`, `cmp_*.json`, `adaptive_hardera/`, logs. Run times: rows about 10 min per split
 (5 threads), fits about 55 min for 7 variants x 6 splits, comparison 15 min, adaptive 15 min, serving 7 min.
+
+## Wiring into the live solver
+
+Agent: Opus, 2026-12-21. No game played, site not opened, no language model. No locked-test prompt is a training row
+or an evaluation prompt anywhere below.
+
+### Live game with points5
+
+```
+.venv\Scripts\python.exe scripts\live\solve.py --prompts data\live\<name>.json --policy points5 --tries 16
+.venv\Scripts\python.exe scripts\play.py daily --guesses data\live\<name>.points5.guesses.json --adaptive data\live\<name>.points5.adaptive.npz
+```
+
+`--history all` is the default (`--history dev` serves the dev-only pack). solve.py always writes the adaptive file for
+points5 (mode `learned`; `--adaptive fixed|src|learned` overrides the stored mode, as does `play.py --adaptive-mode`).
+play.py takes the try budget from the file (16) unless `--tries` is given; the guesses file stays the fallback.
+
+### All-history pack (`data/models/points5_all/`, section 6 option B)
+
+History = every prompt's answer list (1,274 dev + 312 locked test + 38 extras): neighbours, pool, candidates, `log_np`
+and the era / topic features. Tier counts and the neighbour-tier columns come from labelled (dev) prompts only: the
+locked-test lists carry no tier labels in `tiers`. Training rows and labels: the 1,274 dev prompts only (2.02 M rows),
+each seeing history minus itself and its identical-text twins (twins among test prompts included). Caps: new
+all-history acceptance models `accept_f<j>` (dev prompts outside fold j, about 700 each, so a prompt is never capped by a
+model that saw it) and `accept_serve.txt` (700 dev prompts). Same `hardera` recipe otherwise (nested hard rows, era
+weights). The learned update `upd_all.txt` is copied from the dev pack (not refitted on all-history rows).
+Commands (opt-in; defaults unchanged): `points5_build.py serve_all` (13 min, `rows_serve_all.npz`) then
+`points5_serve.py train hardera --history all` (2.5 min). The dev-only pack in `data/models/points5/` is unchanged.
+
+One fix found on the way: with unlabelled neighbours, `FoldHistory.point_features` would write their group 0 into
+column -1 (`nb_kr`). `Hist5.point_features` now recomputes `nb_common..nb_kr`, `nb_votes_dev` and `nb_mean_group`
+from labelled neighbours only when an unlabelled neighbour is present (never the case for the dev splits, whose
+features are bit-identical to before).
+
+No offline score exists for the all-history pack: evaluating it would need locked-test lists as history for dev
+prompts, so the measured numbers above (dev-only history) remain the reference.
+
+### Rule-first cull (`points5_rulefirst.py`)
+
+The old `Scorer` did not apply the points3 rule-first cull: it checked the points2 rules after the 10,000 cap
+(x0.02 on failers), had no sound rules and no rule fix in the fixed order. The new module does what
+`points3_policy` does on the points5 features and model: literal rules (`points3_rules.RuleSet`) cull the uncapped
+union before tier scoring and the cap; fewer than 50 passers -> failers follow at x0.02; sound rules x0.1; rule fix
+when at least `tries` pass; a failer is never the first guess while a passer exists. Prompts without a rule get
+exactly the old order. points3 code is untouched.
+
+Fold-honest check on the 105 dev prompts where a rule fires (`points5_rules_eval.py`: fold history, points4
+`accept_f<f>` cap, `multi5_hardera_<f>`; the old path reproduces the OOF outcomes on all 105 prompts). Mean round
+points, paired difference (SE), P(accepted):
+
+| | old | rule-first | diff (SE) | P(acc) old -> new |
+|---|---|---|---|---|
+| 6 tries | 61.4 | 71.9 | +10.4 (2.5) | 0.86 -> 0.98 |
+| 10 tries | 67.3 | 78.5 | +11.2 (2.6) | 0.88 -> 0.99 |
+| 16 tries, fixed | 73.2 | 80.1 | +6.9 (2.2) | 0.91 -> 0.99 |
+| 16 tries, adaptive learned | 76.1 | 82.1 | +5.9 (1.9) | 0.93 -> 1.00 |
+
+Literal-rule prompts (100): +5.2 (1.8) at 16 fixed, +5.3 (2.0) adaptive. Sound-rule-only prompts (5): +41 at 16 tries
+(too few to read). First guess breaking a rule: 4 prompts old, 0 new. The adaptive row uses the dev pack's update
+model, which was fitted on all dev prompts (in-sample for its own part; both arms share it). Rule-first is the
+default in `Scorer` (`rulefirst=False` gives the old path).
+
+### What changed in the two live files
+
+- `scripts/live/solve.py` (+11 / -4): `points5` added to `--policy` choices; new `--history {all,dev}` (default all,
+  used by points5 only); the `--adaptive` guard accepts points3 or points5; for `--policy points5` the run is handed to
+  `points5_solve.solve` before the `Solver` is built (points5 needs none of it). Docstring lines. Every other policy
+  path is byte-for-byte the same code.
+- `scripts/play.py` (+9 / -5): `Adaptive.__init__` takes an optional module `AP` (default: `points3_adaptive_play`,
+  as before); `load_adaptive` switches to `points5_adaptive_play` when any round in the file has
+  `kind == "points5"`, and passes the module on. `AFTER_SUBMIT_MS`, the fallback logic and all options are unchanged.
+
+New: `points5_adaptive_play.py` (points3_adaptive_play API; points5 update model by the round's history; the first
+guess is the stored fixed first guess; `fixed` replays the stored fixed order), `points5_solve.py`,
+`points5_rulefirst.py`, `points5_rules_eval.py`, `test_points5_solve.py`. `points5_serve.Scorer` gained `history`,
+`rulefirst`, `encoder` (`auto` = DirectML via `embed.load_encoder`, used by solve.py) and returns the adaptive round
+data in the play-time format.
+
+### Timings (5 threads, D: disk busy)
+
+- `next_guess` after a rejection: mean 5.3-5.8 ms, max 8.6 ms (real prompts, both packs); play-time replay of a
+  7-round solve.py file: max 8.1 ms.
+- solve.py, 7 prompts of a dev archive day (all history): 44 s wall including model load (pool load 6 s with a
+  warm OS cache, 19 s cold) and 0.7-8.3 s per prompt (rule prompts slowest: the rule check runs over the whole union).
+  Three made-up prompts: 40 s (all), 29 s (dev).
+
+### Tests
+
+- `scripts/test_play_adaptive.py`: the 4 existing tests pass, plus `test_points5_adaptive_end_to_end` (points5 file
+  routed to `points5_adaptive_play`, first guess = fixed first guess, 16 distinct rule-passing guesses, accept on the
+  3rd guess, `next_guess` raising -> fixed list without repeats).
+- `scripts/live/test_points3_rulefirst.py`: ok.
+- `scripts/live/test_points5_solve.py` (both packs, made-up prompts): pure helpers, first adaptive guess = first fixed
+  guess, re-planning never repeats, failers excluded when enough pass, both histories load, broken or inconsistent
+  adaptive state -> fixed list. All ok.
+- End to end: solve.py `--policy points5` on three made-up prompts (both histories) and on a dev archive day (does it
+  run only); its adaptive file replayed through `play.Adaptive` (first = fixed first, 16 distinct guesses, no
+  fallback). solve.py `--policy points3 --adaptive src` still runs (86 s).
+
+### Caveats
+
+- The all-history pack has no offline number (by design); the learned update is the dev pack's.
+- Visible on made-up prompts: very deep, sometimes off-topic first guesses (works rather than painters for "famous
+  painter"), the known off-topic pattern of the deep-seeking DP.

@@ -4,10 +4,15 @@
     fwd         history = dev archive days < 121 + unlimited; eval = dev days 121-156; cap = new accept model
     serve       history = all dev; every dev prompt is a training prompt (itself and twins excluded), capped by
                 points4 accept_f<j> for the prompt's own fold j (a model that never saw that prompt)
+    serve_all   history = EVERY prompt's answer list (dev + locked test + extras, history only); training rows
+                still from dev prompts only (itself and twins excluded), capped by an all-history acceptance model
+                accept_f<j> trained on dev prompts outside the prompt's fold j (train_accept_folds, saved with
+                accept_serve.txt in data/models/points5_all/); rows -> rows_serve_all.npz. Opt-in; the other
+                splits are unchanged.
 Training prompts keep: the points_data random sample (600 pos / 1,200 neg, inverse-probability weights `wr`) and
 the top 1,000 rows by acceptance score (`top`, for hard-row selection later).
 
-    python scripts/live/points5_build.py 0 1 2 3 4 fwd serve [--threads 5]
+    python scripts/live/points5_build.py 0 1 2 3 4 fwd serve [serve_all] [--threads 5]
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ import points4_hist as P4
 import points5_hist as P5
 
 N_TOP = 1000
+N_ACC_ALL = 875  # serve_all: sampled dev prompts for the acceptance models (about 700 outside each fold)
 
 
 def gen_chunks(fh, pemb, prompts):
@@ -60,8 +66,36 @@ def train_accept(fh, pemb, name, threads, log):
     return m
 
 
+def train_accept_folds(fh, pemb, threads, log) -> dict:
+    """serve_all caps: acceptance models on DEV prompts only with this history (each prompt minus itself and twins).
+    accept_f<j>: the sampled prompts outside fold j (never saw fold j); accept_serve: 700 of the sampled prompts.
+    Same sampling and parameters as train_accept."""
+    rng = np.random.default_rng(100)
+    pick = sorted(rng.choice(sorted(fh.dev), min(N_ACC_ALL, len(fh.dev)), replace=False).tolist())
+    rows = {}
+    for p, e, g in gen_chunks(fh, pemb, pick):
+        lab = np.isin(g["norms"], H.prompt_norms(fh.pack, p))
+        feats = fh.accept_features(g, e)
+        pos, neg = np.flatnonzero(lab), np.flatnonzero(~lab)
+        sel = np.r_[rng.choice(pos, min(len(pos), 400), replace=False) if len(pos) else pos,
+                    rng.choice(neg, min(len(neg), 800), replace=False)]
+        rows[p] = (feats[sel], lab[sel])
+    serve = set(rng.choice(pick, min(B4.N_ACC_PROMPTS, len(pick)), replace=False).tolist())
+    out = {}
+    for j in list(range(5)) + ["serve"]:
+        ps = [p for p in pick if (p in serve if j == "serve" else fh.fold_of[p] != j)]
+        X = np.vstack([rows[p][0] for p in ps])
+        y = np.concatenate([rows[p][1] for p in ps])
+        m = lgb.train(dict(A.PARAMS, num_threads=threads), lgb.Dataset(X, label=y), A.ROUNDS)
+        name = "accept_serve.txt" if j == "serve" else f"accept_f{j}.txt"
+        m.save_model(str(P5.MODELS_ALL / name))
+        out[j] = m
+        log(f"accept {name}: {len(ps)} prompts, {len(y)} rows")
+    return out
+
+
 def run(split, threads, pack, tiers, pemb):
-    name = "serve" if split is None else str(split)
+    name = "serve" if split is None else "serve_all" if split == "all" else str(split)
     t0 = time.time()
     logf = (P5.OUT / f"build_{name}.log").open("w", encoding="utf-8")
 
@@ -73,6 +107,10 @@ def run(split, threads, pack, tiers, pemb):
     if split == "fwd":
         ev_set = {p for p in dev if P5.day_of(pack["ids"][p]) >= 121}
         accs = {None: train_accept(fh, pemb, "fwd", threads, log)}
+    elif split == "all":
+        ev_set = set()
+        P5.MODELS_ALL.mkdir(parents=True, exist_ok=True)
+        accs = train_accept_folds(fh, pemb, threads, log)
     elif split is None:
         ev_set = set()
         accs = {j: lgb.Booster(model_file=str(P4.MODELS / f"accept_f{j}.txt")) for j in range(5)}
@@ -80,7 +118,8 @@ def run(split, threads, pack, tiers, pemb):
         ev_set = {p for p in dev if fold_of[p] == split}
         accs = {None: lgb.Booster(model_file=str(P4.MODELS / f"accept_f{split}.txt"))}
     log(f"split {name}: history {len(fh.hist)}, eval {len(ev_set)}")
-    prompts = sorted(set(fh.hist.tolist()) | ev_set)
+    # serve_all: history holds every prompt, but training rows come from dev prompts only
+    prompts = sorted(fh.dev) if split == "all" else sorted(set(fh.hist.tolist()) | ev_set)
     tmaps = PE.raw_tier_maps(pack, sorted(ev_set))
     rng = np.random.default_rng(3)
     tr = dict(X=[], y=[], p=[], norms=[], wr=[], top=[], acc=[])
@@ -88,7 +127,7 @@ def run(split, threads, pack, tiers, pemb):
     for i, (p, e, g) in enumerate(gen_chunks(fh, pemb, prompts)):
         union = len(g["norms"])
         base = fh.accept_features(g, e)
-        model = accs[fold_of[p]] if split is None else accs[None]
+        model = accs[fold_of[p]] if split in (None, "all") else accs[None]
         acc = model.predict(base, raw_score=True, num_threads=threads).astype(np.float32)
         keep = np.argsort(-acc, kind="stable")[:PD.CAP]
         g = {**g, **{k: g[k][keep] for k in ("norms", "best_sim", "cos", "votes", "sim_sum")}}
@@ -138,7 +177,8 @@ def main():
     tiers = PF.load_tiers(pack)
     pemb = np.load(K.DATA / "emb_prompts.npy")
     for s in a.splits:
-        run(None if s == "serve" else s if s == "fwd" else int(s), a.threads, pack, tiers, pemb)
+        run(None if s == "serve" else "all" if s == "serve_all" else s if s == "fwd" else int(s), a.threads, pack,
+            tiers, pemb)
 
 
 if __name__ == "__main__":

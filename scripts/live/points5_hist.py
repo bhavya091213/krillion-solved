@@ -1,9 +1,12 @@
 """points5 history: points4_hist.FoldHistory with any history set, a CPU pool and extra label-free features.
 
-History sets (dev prompts only; locked test and extras never):
+History sets (dev prompts only, except the opt-in "all" set below):
   fold f (0..4)  dev prompts of the other four folds (as points4)
   "fwd"          dev archive days < 121 plus every dev unlimited prompt (forward-in-time check)
-  None           every dev prompt (serving)
+  None           every dev prompt (serving, dev-only pack data/models/points5/)
+  "all"          every prompt's answer list: dev + locked test + extras, as HISTORY only (serving, all-history pack
+                 data/models/points5_all/). Training rows and evaluation still come from dev prompts only; locked-test
+                 prompts carry no tier labels in `tiers`, so tier counts stay dev-only by construction.
 The pool runs on the CPU over history norms only (no GPU). Everything else is the points4 code path.
 
 Extra columns (computed from the candidate's neighbour provenance and the neighbours' list sizes / days only):
@@ -24,6 +27,7 @@ import points4_hist as P4
 
 OUT = K.LIVE / "points5"
 MODELS = K.ROOT / "data" / "models" / "points5"
+MODELS_ALL = K.ROOT / "data" / "models" / "points5_all"  # all-history pack (hist_set "all")
 TOPIC = ["gap_top1", "in_top1", "in_top3", "log_size_ratio"]
 ERA = ["nb1_logsize", "nb10_wlogsize", "nb5_day"]
 FEATURES = list(PF.FEATURES) + TOPIC + ERA
@@ -35,6 +39,8 @@ def day_of(pid: str) -> float:
 
 
 def hist_set(pack: dict, split) -> list[int]:
+    if split == "all":  # history only: never training rows or evaluation for non-dev prompts
+        return list(range(len(pack["ids"])))
     dev, fold_of = P4.split_info(pack)
     if split is None:
         return dev
@@ -63,8 +69,40 @@ class Hist5(P4.FoldHistory):
         for p in hist:
             self.by_text.setdefault(self.key[p], []).append(p)
         self.days = np.array([day_of(s) for s in pack["ids"]])
+        # prompts with tier labels (dev); unlabelled history (locked test, extras) exists only in split "all"
+        self.labelled = np.bincount(pp, weights=(grp > 0), minlength=n_p) > 0
         torch.set_num_threads(threads)
         self._E = None
+
+    def point_features(self, g: dict, ex: list[int], union_size: int, base: np.ndarray) -> np.ndarray:
+        """FoldHistory.point_features; with unlabelled neighbours (split "all" only) the neighbour-tier columns
+        (nb_common..nb_kr, nb_votes_dev, nb_mean_group) use the labelled neighbours only, as their names say.
+        Without this an unlabelled neighbour's group 0 would index column -1 (nb_kr)."""
+        X = super().point_features(g, ex, union_size, base)
+        nb = np.asarray(g["neighbours"])
+        lab = self.labelled[nb]
+        if lab.all():
+            return X
+        norms = g["norms"]
+        nb_best = np.zeros((len(norms), 4), np.float32)
+        nb_votes = np.zeros(len(norms), np.float32)
+        nb_gsum = np.zeros(len(norms), np.float32)
+        o = np.argsort(norms)
+        sn = norms[o]
+        for q, s in zip(nb[lab], np.asarray(g["neighbour_sims"])[lab]):
+            qn, qg = PF.prompt_groups(self.pack, self.tiers, int(q))
+            pos = np.searchsorted(sn, qn)
+            ok = pos < len(sn)
+            ok[ok] = sn[pos[ok]] == qn[ok]
+            rows, grp = o[pos[ok]], qg[ok]
+            nb_best[rows, grp - 1] = np.maximum(nb_best[rows, grp - 1], s)
+            nb_votes[rows] += 1
+            nb_gsum[rows] += grp
+        c = PF.FEATURES.index("nb_common")
+        X[:, c:c + 4] = nb_best
+        X[:, PF.FEATURES.index("nb_votes_dev")] = nb_votes
+        X[:, PF.FEATURES.index("nb_mean_group")] = nb_gsum / np.maximum(nb_votes, 1)
+        return X
 
     # ---- CPU pool over history norms -------------------------------------------------------------
     def _pool(self):

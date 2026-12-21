@@ -10,8 +10,9 @@ stays open (the answer was not accepted) the next guess is tried, up to
 
     python scripts/play.py daily --guesses <name>.points3.guesses.json --adaptive <name>.points3.adaptive.npz --tries 16
 
---adaptive re-plans each round's next guess after every rejection (solve.py --policy points3 --adaptive src);
-a round without usable adaptive data plays the fixed list.
+--adaptive re-plans each round's next guess after every rejection (solve.py --policy points3 --adaptive src,
+or solve.py --policy points5, whose file is played with points5_adaptive_play); a round without usable adaptive
+data plays the fixed list.
 
 Playing the daily dive uses up that day's game on the signed-in account.
 """
@@ -102,8 +103,9 @@ class Adaptive:
     next() returns the answer to type at try `index` of a round, or None to stop typing in that round. A round
     with no prepared data, or whose next_guess raises, falls back to the fixed list (answers not yet typed)."""
 
-    def __init__(self, preps: dict, tries: int, mode: str | None = None) -> None:
-        import points3_adaptive_play as AP
+    def __init__(self, preps: dict, tries: int, mode: str | None = None, AP=None) -> None:
+        if AP is None:
+            import points3_adaptive_play as AP
         self.AP, self.preps, self.tries, self.mode = AP, preps, tries, mode
         self.states: dict[str, dict] = {}
         self.typed: dict[str, list[str]] = {}
@@ -144,6 +146,8 @@ def load_adaptive(path: Path, tries: int | None, mode: str | None) -> tuple[Adap
         import points3_adaptive_play as AP
         t0 = time.perf_counter()
         preps = AP.load(path)
+        if any(str(p.get("kind", "")) == "points5" for p in preps.values()):  # solve.py --policy points5
+            import points5_adaptive_play as AP  # its own update model and fixed first guess
         file_tries = max(int(p["tries"]) for p in preps.values())
         print(f"adaptive: {len(preps)} rounds from {path} in {1000 * (time.perf_counter() - t0):.0f} ms "
               f"(solved for {file_tries} tries)", flush=True)
@@ -151,7 +155,7 @@ def load_adaptive(path: Path, tries: int | None, mode: str | None) -> tuple[Adap
         print(f"adaptive file {path} not usable ({type(exc).__name__}: {exc}); playing the fixed guesses", flush=True)
         return None, tries
     tries = file_tries if tries is None else tries
-    return Adaptive(preps, tries, mode), tries
+    return Adaptive(preps, tries, mode, AP), tries
 
 
 def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: int,

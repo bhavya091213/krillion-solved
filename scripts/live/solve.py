@@ -43,7 +43,7 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
-    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5", "points6", "pop"])
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5", "points6", "points7", "pop"])
     ap.add_argument("--replies", type=Path, nargs="+", default=None,
                     help="pop only: replies files of the day's earlier plays (play.py output); the newest "
                          "popularity list in the last file is used, and accepted answers keep their tier")
@@ -58,7 +58,7 @@ def main() -> int:
     ap.add_argument("--history", default="all", choices=["all", "dev"],
                     help="points5 only: history pack (all = every prompt's answer list, dev = dev prompts only)")
     args = ap.parse_args()
-    if args.adaptive and args.policy not in ("points3", "points5", "points6"):
+    if args.adaptive and args.policy not in ("points3", "points5", "points6", "points7"):
         ap.error("--adaptive needs --policy points3, points5 or points6")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
@@ -92,6 +92,9 @@ def main() -> int:
         from points5_solve import solve
         if args.policy == "points6":  # points5 + the fact engine (points6_solve.py)
             from points6_solve import solve
+        return solve(args, prompts)
+    if args.policy == "points7":  # points6 + scored pool-v2 terms; falls back to points6 (points7_solve.py)
+        from points7_solve import solve
         return solve(args, prompts)
     out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
     solver = Solver(use_lm=not args.no_lm)

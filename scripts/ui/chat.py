@@ -165,10 +165,24 @@ def daily_command(c: Chat, line: str, out) -> None:
 
 
 # -- puffer ----------------------------------------------------------------------------------------------------
+UNSURE_P = 0.6  # below this for the best answer, with no fact lookup behind it, say the list is a guess
+
+
+def _puffer_warning(res: dict) -> str | None:
+    """One line when the list is weak: no fact lookup and no answer the solver is fairly sure of."""
+    rows, info = res.get("rows") or [], res.get("info") or {}
+    best = max((float(r["p_accept"] or 0.0) for r in rows), default=0.0)
+    if info.get("fact_query") or best >= UNSURE_P:
+        return None
+    return f"! unsure: no fact lookup for this question, best answer only {best:.0%} likely - check before typing"
+
+
 def puffer_show(c: Chat, out) -> None:
     res = c.service.rank_puffer(c.question, c.used, c.order)
     c.plist = res["rows"]
     out(f"{c.question}  [{c.order}, {res['ms']:.0f} ms{', cached' if res['cached'] else ''}, used {res['n_used']}]")
+    if warn := _puffer_warning(res):
+        out(warn)
     for n, r in enumerate(c.plist, 1):
         out(f"{n:>2}. {r['answer'][:30]:<30} P={_pct(r['p_accept']).strip():>4}  pts={_pts(r['points_if_accepted']).strip()}")
 

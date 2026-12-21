@@ -86,6 +86,8 @@ class Scorer6(Scorer):
             if bad is not None:
                 LOG.warning("kind model not used: %s", bad)
                 return None
+            if meta.get("tags"):  # per-provider kind models (kinds3): dict tag -> model, "_all" = fallback
+                return {t: C6.EngineModel(d) for t, d in meta["tags"].items()}
             return C6.EngineModel(meta)
         except Exception as e:  # noqa: BLE001
             LOG.warning("kind model unavailable (%s: %s); no kind terms", type(e).__name__, e)
@@ -138,7 +140,9 @@ class Scorer6(Scorer):
                 ffail = C6.fact_fail(text, strings_all)
             if (pat is not None and self.em is not None) or self.km is not None:
                 pat, source, terms = C6.engine_terms_src(text)
-                if source != "fact" and (self.km is None or self.rp.mult_kind(source) is None):
+                # source None: no pattern and no kind terms (the plain round; mult_kind(None) used to raise and
+                # turn the round into points5 with the switches on)
+                if source not in ("fact", None) and (self.km is None or self.rp.mult_kind(source) is None):
                     terms, source = [], None  # kind terms only with their own model and factors
         info["fact_s"] = round(time.time() - t0, 2)
         r = C6.score6(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, ffail)

@@ -432,3 +432,83 @@ rounds (note `points6_data.py` only visits prompts with a fact query), then reru
 - The constants m = 0.8, pi = 0.1, q = 0.05 and the 3-300 size window are chosen, not fitted.
 - Factors were fitted with each training prompt's out-of-fold engine model, which itself saw the test fold (a
   second-order leak, as for the cull gate). The update model shares the in-sample caveat of points5.
+
+## Kind index providers
+
+Agent: Opus, 2026-12-21. DEV only, fold-honest, 16 tries. Bare-class prompts ("a korean soup", "a fermented food")
+get engine terms from the standalone kind index (`scripts/kinds/`, compact keyed lookup
+`D:\Data\krillion-solved\kinds\index\compact\keys.parquet`) as well as from the Wikidata class lookup of kinds2.
+No language model is involved.
+
+**Design** (`points6_kindx.py`, `points6_kinds3_data.py`, `points6_kinds_compare.py rounds3 / forward3 / fit3`):
+
+- Providers, as tags on each term: `wpcat1` (direct members of a matching Wikipedia category), `wpcat2` (articles
+  of a same-head subcategory), `med` (MeSH / Uberon / DOID / HPO), `fx_kinds` (the class lookup). Popularity is the
+  sitelinks of the Wikidata item with the member's loose key (1 if none).
+- Guards: overview pages are dropped ("List of ...", "... in X"); prompts with a spelling / sound / lexical rule get
+  no index terms; optionally (`clause`) prompts with a selecting clause get none; and kinds with more than `cap`
+  members are skipped.
+- Configuration (depth 1/2, cap 300/3000, clause guard on/off, precedence `fx` = class lookup first vs `union`) is
+  chosen per test fold on the training folds' fixed-order points (16-config grid). `d1_cap3000_clause_union` won
+  in 4 of 5 folds (grid mean 60.5 points per round vs 58.5-59.9); `med` is always on (too few prompts to choose).
+- Each tag gets its own kind model when it has at least 10 training prompts (else the pooled `_all` model), with
+  features computed among that tag's terms. Each source group (`wpcat` / `med` / `fx_kinds`) gets its own
+  re-planning factors when it has at least 20 training rounds (else the pooled kind factors).
+- 566 of 1,274 dev prompts resolve; 26 of them are base-arm prompts (hand-table bare classes with no terms before).
+
+**Leak found and fixed.** Those 26 base prompts kept `fact_train`, so their new kind terms entered the fact model,
+the cull patterns and the fact factors, which moved 12 ordinary fact prompts. The fact side now sees each row as in
+the base arm (`compose_row` keeps it as `_fact`). Identity: 0 mismatches over all 5 outcome variants on the 196 base
+prompts the index does not reach.
+
+Paired, 300 bootstrap resamples (`data/experiments/points6_kinds3/compare.json`). The base column is recomputed for
+the 639-prompt set, so its adaptive values differ from the kinds2 tables above.
+
+| pool | mode | P(500+) base -> kinds3 | mean game | vs kinds2: P(500+) / mean |
+|---|---|---|---|---|
+| R days 101-156 | fixed | 11.6 -> 13.2 (+1.60 +- 0.90) | 382.5 -> 389.2 (+6.7 +- 3.8) | +0.94 +- 0.72 / +4.8 +- 3.5 |
+| R days 101-156 | adaptive | 16.2 -> 15.6 (-0.60 +- 1.42) | 415.4 -> 413.1 (-2.3 +- 5.7) | -0.60 +- 1.35 / -2.3 +- 5.6 |
+| pooled dev | fixed | 6.6 -> 9.5 (+2.93 +- 0.59) | 350.1 -> 370.3 (+20.2 +- 3.5) | +1.27 +- 0.47 / +8.3 +- 2.8 |
+| pooled dev | adaptive | 8.8 -> 11.8 (+3.04 +- 0.63) | 375.7 -> 391.8 (+16.1 +- 2.8) | +1.75 +- 0.51 / +9.2 +- 2.4 |
+
+Empty rounds (R / pooled): fixed 25.3% -> 25.3% / 26.2% -> 23.2%; adaptive 15.9% -> 15.4% / 18.5% -> 16.7%.
+Points per round by the prompt's kinds3 source: `wpcat` (209) fixed +12.8 +- 2.8 vs base, +7.2 +- 2.4 vs kinds2;
+adaptive +12.9 +- 2.4 / +8.0 +- 2.1. `fx_kinds` (43) is unchanged vs kinds2. `med` reaches 1 dev prompt. `fact`
+(386) is unchanged. First accepted try over the 639 prompts, adaptive: none 13.6% / 12.5% / 10.0% (base / kinds2 /
+kinds3), deep cut 49.5% / 52.7% / 56.2%.
+
+**Forward-check correction.** `forward()` built only the test rows, so the factors in `forward_*.json` were fitted
+on no records, i.e. all 1. `evaluate(..., build_key=...)` now builds the training rows, with in-sample engine
+models. Results, fitting on days <= 100 and scoring days 101-126:
+
+- **kinds2** (`points6_kinds3/forward_kinds2/forward_100.json`; 221 train / 81 kind, 19 test / 8 kind): fixed
+  +1.0 +- 1.5 mean game (unchanged). Adaptive is now **+0.0 +- 1.2**, not the +1.9 reported above.
+- **kinds3** (`forward_100.json`; 379 train / 166 kind, 68 test / 21 kind): fixed +6.7 +- 4.5 mean,
+  P(500+) +1.60 +- 1.12; adaptive +3.5 +- 6.0, +1.45 +- 1.65.
+
+**Served behind the switch, not the default.** With `KRILLION_FACT_KINDS=1` and `POINTS6_KIND_TERMS=1`,
+`model_dir()` is now `data/models/points6_kinds3`. Its `kind_model.json` carries the config and per-tag models
+(`_all`, `fx_kinds`, `wpcat1`, `med`); `replan.json["mult_kind"]` has entries for `all`, `wpcat`, `med` and
+`fx_kinds`; the fact model is kinds2's. Set `POINTS6_MODEL_DIR=data/models/points6_kinds2` to serve kinds2 (that
+directory has no config, so no index terms).
+
+A serving bug, also present in kinds2, is fixed in `points6_solve.py`: with the switches on, a prompt with no
+pattern and no kind terms raised in `mult_kind(None)`, so it fell back to the points5 round. It now gets the plain
+points6 round, as in the evaluation.
+
+Serving cost on 5 made-up prompts: +0.3 s per prompt, plus about 3.6 s for the first kind prompt (index load);
+peak RAM +0.5 GB (10.9 -> 11.4 GB). With either switch unset, output is byte-identical to HEAD (guesses and adaptive
+file; scores differ only in timings).
+
+Examples: "name a common sports injury" now gets 32 wpcat terms; injuries such as Tennis elbow and Boxer's fracture
+enter the top 12 by P(accepted), but the first tries in points order are still rare ball sports. "name a fermented
+food": 82 terms (was none). "name a bone in the hand" is still not reached, and "name a nato member country" is
+unchanged.
+
+Reproduce:
+
+    cd scripts\live
+    ..\..\.venv\Scripts\python.exe points6_kinds_compare.py rounds3 <points6_base> <points6_kinds2> <points6_kinds3>   (~40 min)
+    ..\..\.venv\Scripts\python.exe points6_kinds_compare.py forward3 <points6_base> <points6_kinds3> d1_cap3000_clause_union 100
+    set POINTS6_MODEL_DIR=<data\models\points6_kinds3>& ..\..\.venv\Scripts\python.exe points6_kinds_compare.py fit3 <points6_base> <points6_kinds3> d1_cap3000_clause_union
+    ..\..\.venv\Scripts\python.exe test_points6_kinds.py      (5 ok)

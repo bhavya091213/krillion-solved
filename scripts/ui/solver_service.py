@@ -71,9 +71,11 @@ class RealEngine:
     def __init__(self) -> None:
         if str(LIVE_DIR) not in sys.path:
             sys.path.insert(0, str(LIVE_DIR))
-        # hand-typed questions benefit from the wider kind lookup ("type of noodle"); the evaluated solve.py
-        # path keeps it off until points6 is refitted on it (fx_exec.kinds_enabled)
+        # hand-typed questions benefit from the wider kind lookup ("type of noodle") and the kind index
+        # (Wikipedia categories, medical lists; models data/models/points6_kinds3). The evaluated solve.py
+        # path keeps both off: no gain on days 101-156 under adaptive play (points6-facts.md)
         os.environ.setdefault("KRILLION_FACT_KINDS", "1")
+        os.environ.setdefault("POINTS6_KIND_TERMS", "1")
         import points5_adaptive_play as AP5
         import points5_rulefirst as RF
         from points6_solve import Scorer6

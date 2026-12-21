@@ -198,13 +198,16 @@ def fit_models(rows: list[dict], train: dict) -> tuple[dict, dict]:
     return mf, mk
 
 
-def evaluate(rows: list[dict], key, train: dict, pack, emb) -> dict:
+def evaluate(rows: list[dict], key, train: dict, pack, emb, build_key=None) -> dict:
     """Per-row outcomes (p5_fix, p5_ad, dp_fix, dp_ad, new_pool) for rows with key(row) in train; each row is
-    scored with models / factors fitted on train[key(row)] (rows of other folds, or earlier days)."""
+    scored with models / factors fitted on train[key(row)] (rows of other folds, or earlier days). Rows are merged
+    with the models of build_key(row) (default key): the factor fit for key f uses the built rows of train[f], so
+    forward() must build its training rows too (before this, its factors were fitted on no records, i.e. all 1)."""
+    bk = build_key or key
     mf, mk = fit_models(rows, train)
     built = {}
     for i, r in enumerate(rows):
-        f = key(r)
+        f = bk(r)
         if r["terms"] and f in train:
             rc = E6.base_round(r)
             em = mk[f] if r["source"] != "fact" else mf[f]
@@ -288,7 +291,7 @@ def forward() -> None:
     day = {r["p"]: P5.day_of(pack["ids"][r["p"]]) for r in rows}
     key = lambda r: "test" if day[r["p"]] > FWD_DAY[0] else None  # noqa: E731 (NaN > x is False)
     train = {"test": [r for r in rows if day[r["p"]] <= FWD_DAY[0]]}
-    ev = evaluate(rows, key, train, pack, emb)
+    ev = evaluate(rows, key, train, pack, emb, build_key=lambda r: "test")  # train rows: in-sample models
     out = ev["out"]
     test = set(out["p"].tolist())
     rb, vb = as_dicts([r for r in rows if r["p"] in test], out)
@@ -296,7 +299,7 @@ def forward() -> None:
     va = {k: {p: v[p] for p in ra} for k, v in vb.items()}
     res = dict(n_train=len(train["test"]), n_train_kind=sum(r["source"] != "fact" for r in train["test"]),
                n_test=len(test), n_test_kind=sum(r["source"] != "fact" for r in rb.values()),
-               **report(ra, va, rb, vb, pools=("R>day",)), last_fit_day=FWD_DAY[0])
+               mult_kind=ev["mult_k"], **report(ra, va, rb, vb, pools=("R>day",)), last_fit_day=FWD_DAY[0])
     dst.mkdir(parents=True, exist_ok=True)
     (dst / f"forward_{FWD_DAY[0]}.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     print(json.dumps({k: res[k] for k in ("n_train", "n_train_kind", "n_test", "n_test_kind", "fix", "ad")},
@@ -337,6 +340,307 @@ def fit2() -> None:
     print("saved", C6.MODEL_DIR / "kind_model.json", "mult_kind", mult)
 
 
+# ---------------------------------------------------------------------------------------------- kind index (kinds3)
+# Configurations of the kind-index providers (points6_kindx.compose): chosen per test fold on the training folds'
+# out-of-fold fixed-order points (never on the test fold). med is always on (18 dev prompts: nothing to choose on).
+K3_GRID = [dict(depth=d, cap=c, clause=cl, prec=pr, med=True)
+           for d in (1, 2) for c in (300, 3000) for cl in (True, False) for pr in ("fx", "union")]
+MIN_GROUP = 20  # training rounds a source group needs for its own re-planning factors (else pooled kind factors)
+MIN_TAG = 10    # training prompts a tag needs for its own kind model (else the pooled "_all" model)
+
+
+def tagged_rows3(base: Path, k3: Path) -> list[dict]:
+    """kinds3 rows: the kinds arm's rows (asserted as tagged_rows) plus the new kind-index rows."""
+    with (k3 / "rounds.pkl").open("rb") as h:
+        rows = pickle.load(h)["rows"]
+    with (base / "rounds.pkl").open("rb") as h:
+        brows = pickle.load(h)["rows"]
+    bmap = {r["p"]: r for r in brows}
+    assert [r["p"] for r in rows if r["p"] in bmap] == [r["p"] for r in brows], "base rows missing or reordered"
+    for r in rows:
+        r["fact_train"] = r["p"] in bmap
+        if r["fact_train"]:
+            b = bmap[r["p"]]
+            assert same_row(b, r) and r["fold"] == b["fold"] and r.get("n_fail") == b.get("n_fail"), r["text"]
+    return rows
+
+
+def compose_row(r: dict, cfg: dict) -> dict:
+    import points6_kindx as X
+    if r["pattern"] in C6.FACT_PATTERNS:
+        return {**r, "source": "fact"}
+    terms, src = X.compose(r["terms"], r.get("kx"), cfg)
+    if not terms:
+        return {**r, "terms": [], "term_t_loose": np.zeros(0, np.int8), "term_t_strict": np.zeros(0, np.int8),
+                "source": "fact"}
+    kx = r.get("kx") or {}
+    tl = np.array([r["term_t_loose"][i] if s == "fx" else kx["t_loose"][i] for s, i in src], np.int8)
+    ts = np.array([r["term_t_strict"][i] if s == "fx" else kx["t_strict"][i] for s, i in src], np.int8)
+    # _fact: the row as the fact side sees it (a base prompt reached by the index trains the fact model, cull and
+    # fact factors exactly as in the base arm, where it had no terms)
+    return {**r, "terms": terms, "term_t_loose": tl, "term_t_strict": ts, "source": "kind:" + X.group(terms),
+            "_fact": r}
+
+
+def _sub(r: dict, tag: str) -> dict:
+    i = [j for j, t in enumerate(r["terms"]) if (t[4] if len(t) > 4 else "fx_kinds") == tag]
+    return {**r, "terms": [r["terms"][j] for j in i], "term_t_loose": np.asarray(r["term_t_loose"])[i],
+            "term_t_strict": np.asarray(r["term_t_strict"])[i]}
+
+
+def kind_models(kr: list[dict]) -> dict | None:
+    """Per-tag kind models ("_all" = pooled over every kind term) fitted on kind rows kr."""
+    if not kr:
+        return None
+    out = {"_all": C6.EngineModel.fit(*E6.training_set(kr, False))}
+    import points6_kindx as X
+    for tag in X.TAGS:
+        sub = [s for s in (_sub(r, tag) for r in kr) if s["terms"]]
+        if len(sub) >= MIN_TAG:
+            out[tag] = C6.EngineModel.fit(*E6.training_set(sub, False))
+    return out
+
+
+def fit_models3(train: dict) -> tuple[dict, dict]:
+    for f, tr in train.items():
+        E6._ALLOWED[f] = {k for k, v in E6.cull_patterns([r.get("_fact", r) for r in tr if r["fact_train"]]).items()
+                          if v <= E6.CULL_RATIO}
+    mf, mk = {}, {}
+    for f, tr in train.items():
+        mf[f] = C6.EngineModel.fit(*E6.training_set([r.get("_fact", r) for r in tr if r["fact_train"]], False))
+        mk[f] = kind_models([r for r in tr if r["source"] != "fact"])
+    return mf, mk
+
+
+def group_mult(recs: dict, rows: list[dict], idx: list[int]) -> dict:
+    """Re-planning factors per kind source group (own fit with >= MIN_GROUP training rounds, else pooled)."""
+    kr = [i for i in idx if rows[i]["source"] != "fact"]
+    out = {"all": RE.fit_mult([recs[i] for i in kr]) if kr else None}
+    for g in {rows[i]["source"] for i in kr}:
+        gi = [i for i in kr if rows[i]["source"] == g]
+        out[g.split(":", 1)[1]] = RE.fit_mult([recs[i] for i in gi]) if len(gi) >= MIN_GROUP else out["all"]
+    return out
+
+
+def evaluate3(rows: list[dict], key, train: dict, pack, emb, adaptive: bool = True, score: set | None = None,
+              build_key=None) -> dict:
+    """evaluate() for composed kinds3 rows: per-tag kind models, per-group factors; adaptive False = fixed only.
+    Rows are merged with the models of build_key(row) (default key) so that training rows have records for the
+    factor fit (evaluate() / forward() built only scored rows: forward's factors were fitted on nothing, i.e. 1);
+    score: keys to output (default all of train)."""
+    bk = build_key or key
+    mf, mk = fit_models3(train)
+    built = {}
+    for i, r in enumerate(rows):
+        f = bk(r)
+        if r["terms"] and f in train:
+            rc = E6.base_round(r)
+            em = mk[f] if r["source"] != "fact" else mf[f]
+            m = C6.merge(rc, r["pattern"], r["terms"], em, r["text"], T)
+            built[i] = (rc, m, E6.row_tiers(rc, m, r, False))
+    names = ("p5_fix", "p5_ad", "dp_fix", "dp_ad", "new_pool") if adaptive else ("p5_fix", "dp_fix")
+    keep = [i for i, r in enumerate(rows) if key(r) in train and (score is None or key(r) in score)]
+    out = {k: np.full(len(keep), -1, np.int8) for k in names}
+    mults = {}
+    if adaptive:
+        recs = {i: RE.records(built[i][1], built[i][2], pack, emb) for i in built}
+        tr_idx = {f: {id(r) for r in tr} for f, tr in train.items()}
+        for f in train:
+            if score is not None and f not in score:
+                continue
+            fi = [i for i in built if id(rows[i]) in tr_idx[f]]
+            mults[f] = (RE.fit_mult([recs[i] for i in fi if rows[i]["fact_train"] and rows[i]["source"] == "fact"]),
+                        group_mult(recs, rows, fi))
+    for n, i in enumerate(keep):
+        r = rows[i]
+        r5 = r["r5"]
+        out["p5_fix"][n] = P3.walk(r5["t"], r5["seq"], T)
+        if adaptive:
+            out["p5_ad"][n] = E6.adaptive(r5, r5["t"], pack, emb, False)[0]
+        if i not in built:
+            rc = E6.base_round(r)
+            out["dp_fix"][n] = P3.walk(rc["t"], rc["seq"], T)
+            if adaptive:
+                out["dp_ad"][n] = out["new_pool"][n] = out["p5_ad"][n]
+            continue
+        _, m, tm = built[i]
+        out["dp_fix"][n] = P3.walk(tm, m["seq"], T)
+        if adaptive:
+            f = key(r)
+            out["dp_ad"][n] = RE.play(C6.adaptive_prep6(m, pack, emb, T, "dev"), tm)[0]
+            mf_, mg = mults[f]
+            M = mg.get(r["source"].split(":", 1)[1], mg["all"]) if r["source"] != "fact" else mf_
+            out["new_pool"][n] = RE.play(C6.adaptive_prep6(m, pack, emb, T, "dev", ext=dict(mult=M)), tm)[0]
+    out["p"] = np.array([rows[i]["p"] for i in keep])
+    return dict(out=out)
+
+
+def _cfg_name(c: dict) -> str:
+    return f"d{c['depth']}_cap{c['cap']}_{'clause' if c['clause'] else 'noclause'}_{c['prec']}"
+
+
+def rounds3() -> None:
+    """rounds3 <base> <kinds2 out dir> <kinds3 dir>: per-fold configuration choice on training folds (fixed
+    order), then the full fold-honest evaluation; identity, comparisons vs base and vs kinds2, splits, tier mix."""
+    base, k2, k3 = (Path(x) for x in sys.argv[2:5])
+    t0 = time.time()
+    rows0 = tagged_rows3(base, k3)
+    pack = H.load()
+    emb = np.load(K.DATA / "emb_answers.npy", mmap_mode="r")
+    folds = sorted({r["fold"] for r in rows0})
+    pts_cfg = {}
+    cache = k3 / "grid.json"
+    if cache.exists():
+        pts_cfg = {n: (c, {int(p): v for p, v in d.items()}) for n, (c, d) in json.loads(cache.read_text()).items()}
+    for c in [c for c in K3_GRID if _cfg_name(c) not in pts_cfg]:
+        rows = [compose_row(r, c) for r in rows0]
+        ev = evaluate3(rows, lambda r: r["fold"], {f: [r for r in rows if r["fold"] != f] for f in folds}, pack,
+                       emb, adaptive=False)["out"]
+        pts_cfg[_cfg_name(c)] = (c, dict(zip(ev["p"].tolist(), RE.pts_of(ev["dp_fix"]).tolist())))
+        print(f"{_cfg_name(c)}: mean fixed {np.mean(list(pts_cfg[_cfg_name(c)][1].values())):.2f} "
+              f"({time.time() - t0:.0f}s)", flush=True)
+    cache.write_text(json.dumps(pts_cfg), encoding="utf-8")
+    fold_of = {r["p"]: r["fold"] for r in rows0}
+    chosen = {}
+    for f in folds:
+        sc = {n: np.mean([v for p, v in d.items() if fold_of[p] != f]) for n, (_, d) in pts_cfg.items()}
+        chosen[f] = max(sc, key=sc.get)
+    print("chosen per fold:", chosen, flush=True)
+    outs, rows_by_p = [], {}
+    for name in sorted(set(chosen.values())):
+        c = pts_cfg[name][0]
+        rows = [compose_row(r, c) for r in rows0]
+        fs = [f for f in folds if chosen[f] == name]
+        ev = evaluate3(rows, lambda r: r["fold"], {f: [r for r in rows if r["fold"] != f] for f in folds}, pack, emb,
+                       score=set(fs))
+        outs.append(ev["out"])
+        rows_by_p.update({r["p"]: r for r in rows if r["fold"] in fs})
+    out = {k: np.concatenate([o[k] for o in outs]) for k in outs[0]}
+    np.savez(k3 / "replan_eval.npz", **out)
+    rb, vb = {p: rows_by_p[p] for p in out["p"].tolist()}, as_dicts([], out)[1]
+    ps_base = {p for p, r in rb.items() if r["fact_train"] and r["source"] == "fact"}  # base prompts not reached
+    ident = identity(base, out, ps_base)
+    ident["n_checked"] = len(ps_base)
+    ident["n_base_reached"] = sum(r["fact_train"] and r["source"] != "fact" for r in rb.values())
+    print("identity (mismatches on base prompts the kind index does not reach):", ident, flush=True)
+    (k3 / "rows.json").write_text(json.dumps({str(p): r["source"] for p, r in rb.items()}), encoding="utf-8")
+    ra, va = load(base, "replan_eval.npz")
+    r2, v2 = _k2_rows(k2), load_npz(k2 / "replan_eval.npz")
+    res = dict(identity_mismatch=ident, chosen=chosen, cfg_means={n: round(float(np.mean(list(d.values()))), 2)
+                                                                  for n, (_, d) in pts_cfg.items()},
+               vs_base=report(ra, va, rb, vb), vs_kinds2=report(r2, v2, rb, vb),
+               split=split3(ra, va, r2, v2, rb, vb), tiers=tier_mix(ra, va, r2, v2, rb, vb),
+               sec=round(time.time() - t0, 1))
+    (k3 / "compare.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
+    print(json.dumps({k: res[k] for k in ("identity_mismatch", "chosen", "split", "tiers")}, indent=1)[:5000])
+
+
+def _k2_rows(k2: Path) -> dict:
+    """kinds2 rows: the kinds arm's rows (rounds.pkl in points6_kinds, sources in kinds2 rows.json)."""
+    src = json.loads((k2 / "rows.json").read_text(encoding="utf-8"))
+    with (k2.parent / "points6_kinds" / "rounds.pkl").open("rb") as h:
+        rows = {r["p"]: r for r in pickle.load(h)["rows"]}
+    return {p: {**r, "source": src[str(p)]} for p, r in rows.items()}
+
+
+def split3(ra, va, r2, v2, rb, vb) -> dict:
+    """Points per round by the kinds3 source group of the prompt, vs base and vs kinds2."""
+    out = {}
+    groups = {}
+    for p, r in rb.items():
+        groups.setdefault(r["source"], []).append(p)
+    for g, ps in sorted(groups.items()):
+        out[g] = {}
+        for mode, var, p5 in ARMS:
+            out[g][mode] = dict(vs_base=diff(*per_prompt(ps, ra, va, rb, vb, var, p5)),
+                                vs_kinds2=diff(*per_prompt(ps, r2, v2, rb, vb, var, p5)))
+    return out
+
+
+TIER_NAMES = ("none", "common", "rare", "deepcut", "krillion")
+
+
+def tier_mix(ra, va, r2, v2, rb, vb) -> dict:
+    """Share of rounds by tier of the first accepted try (common = plankton / too clever / schooler), over the
+    prompts any arm touches."""
+    ps = sorted(set(ra) | set(r2) | set(rb))
+    out = {}
+    for mode, var, p5 in ARMS:
+        for name, (rx, vx) in (("base", (ra, va)), ("kinds2", (r2, v2)), ("kinds3", (rb, vb))):
+            t = np.array([vx[var][p] if p in rx else vb[p5][p] if p in rb else vx[p5].get(p, v2[p5].get(p, -1))
+                          for p in ps])
+            g = np.select([t < 0, t <= 2, t == 3, t == 4], [0, 1, 2, 3], 4)
+            out[f"{mode} {name}"] = {TIER_NAMES[k]: round(float((g == k).mean()), 3) for k in range(5)}
+            out[f"{mode} {name}"]["n"] = len(ps)
+    return out
+
+
+def forward3() -> None:
+    """forward3 <base> <kinds3 dir> <cfg name> [<last fit day>]: fit on archive days <= day, score later days."""
+    base, k3, name = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+    if len(sys.argv) > 5:
+        FWD_DAY[0] = int(sys.argv[5])
+    c = next(c for c in K3_GRID if _cfg_name(c) == name)
+    rows = [compose_row(r, c) for r in tagged_rows3(base, k3)]
+    pack = H.load()
+    emb = np.load(K.DATA / "emb_answers.npy", mmap_mode="r")
+    day = {r["p"]: P5.day_of(pack["ids"][r["p"]]) for r in rows}
+    key = lambda r: "test" if day[r["p"]] > FWD_DAY[0] else None  # noqa: E731
+    train = {"test": [r for r in rows if day[r["p"]] <= FWD_DAY[0]]}
+    out = evaluate3(rows, key, train, pack, emb, build_key=lambda r: "test")["out"]  # train rows: in-sample
+    test = set(out["p"].tolist())
+    rb, vb = as_dicts([r for r in rows if r["p"] in test], out)
+    ra = {p: r for p, r in rb.items() if r["fact_train"]}
+    va = {k: {p: v[p] for p in ra} for k, v in vb.items()}
+    for p, r in ra.items():  # base prompts the index reaches: their base-arm outcome is the plain round's
+        if r["source"] != "fact":
+            rc = E6.base_round(r["_fact"])
+            va["dp_fix"][p] = int(P3.walk(rc["t"], rc["seq"], T))
+            va["dp_ad"][p] = va["new_pool"][p] = va["p5_ad"][p]
+    res = dict(n_train=len(train["test"]), n_train_kind=sum(r["source"] != "fact" for r in train["test"]),
+               n_test=len(test), n_test_kind=sum(r["source"] != "fact" for r in rb.values()),
+               **report(ra, va, rb, vb, pools=("R>day",)), last_fit_day=FWD_DAY[0], cfg=name)
+    (k3 / f"forward_{FWD_DAY[0]}.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
+    print(json.dumps({k: res[k] for k in ("n_train", "n_train_kind", "n_test", "n_test_kind", "fix", "ad")},
+                     indent=1)[:3000], flush=True)
+
+
+def fit3() -> None:
+    """fit3 <base> <kinds3 dir> <cfg name>: serving per-tag kind models + per-group factors beside the base-arm
+    fact model and replan.json already in C6.MODEL_DIR (copied from points6_kinds2)."""
+    base, k3, name = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+    c = next(c for c in K3_GRID if _cfg_name(c) == name)
+    rows = [compose_row(r, c) for r in tagged_rows3(base, k3)]
+    with (k3 / "rounds.pkl").open("rb") as h:
+        shards = pickle.load(h)["shards"]
+    fm = json.loads(C6.MODEL_PATH.read_text(encoding="utf-8"))
+    assert fm["table_shards"] == shards, "fact model and kinds3 rounds on different tables"
+    pack = H.load()
+    emb = np.load(K.DATA / "emb_answers.npy", mmap_mode="r")
+    folds = sorted({r["fold"] for r in rows})
+    _, mk = fit_models3({f: [r for r in rows if r["fold"] != f] for f in folds})
+    kr = [i for i, r in enumerate(rows) if r["source"] != "fact"]
+    recs = {}
+    for i in kr:  # out-of-fold kind models, as fit2
+        r = rows[i]
+        rc = E6.base_round(r)
+        m = C6.merge(rc, r["pattern"], r["terms"], mk[r["fold"]], r["text"], T)
+        recs[i] = RE.records(m, E6.row_tiers(rc, m, r, False), pack, emb)
+    E6._ALLOWED.update({f: set(fm["cull_patterns"]) for f in folds})
+    km = kind_models([rows[i] for i in kr])
+    mult = {g: (np.round(v, 4).tolist() if v is not None else None) for g, v in group_mult(recs, rows, kr).items()}
+    meta = dict(names=C6.EngineModel.NAMES, table_shards=shards, config=c, features=list(C6.KIND_FEATURES),
+                tags={t: m.to_json() for t, m in km.items()},
+                trained_on=f"{len(kr)} dev prompts with kind terms ({_cfg_name(c)})",
+                built=time.strftime("%Y-%m-%d %H:%M"))
+    (C6.MODEL_DIR / "kind_model.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    rp = CL.ReplanModel.load()
+    rp.d["mult_kind"] = mult
+    rp.save()
+    print("saved", C6.MODEL_DIR / "kind_model.json", "tags", sorted(km), "mult_kind", sorted(mult))
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"rounds2": rounds2, "forward": forward, "fit2": fit2}.get(cmd, main)()
+    {"rounds2": rounds2, "forward": forward, "fit2": fit2, "rounds3": rounds3, "forward3": forward3,
+     "fit3": fit3}.get(cmd, main)()

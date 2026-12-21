@@ -34,13 +34,14 @@ EXP_ROOT = K.ROOT / "data" / "experiments"
 
 
 def model_dir() -> Path:
-    """Serving model directory: POINTS6_MODEL_DIR when set; else data/models/points6_kinds2 when kinds_on() (fact
-    model as the base arm plus a separate kind-term model, points6-facts.md "Kind lookup refit"); else
-    data/models/points6 (the default)."""
+    """Serving model directory: POINTS6_MODEL_DIR when set; else data/models/points6_kinds3 when kinds_on() (fact
+    model as the base arm plus per-provider kind models for the Wikidata class lookup and the kind index,
+    points6-facts.md "Kind index providers"; points6_kinds2, the class lookup only, stays loadable through
+    POINTS6_MODEL_DIR); else data/models/points6 (the default)."""
     d = os.environ.get("POINTS6_MODEL_DIR", "").strip()
     if d:
         return Path(d)
-    return K.ROOT / "data" / "models" / ("points6_kinds2" if kinds_on() else "points6")
+    return K.ROOT / "data" / "models" / ("points6_kinds3" if kinds_on() else "points6")
 
 
 def exp_dir() -> Path:
@@ -184,7 +185,31 @@ def _fx_kind_terms(text: str, pat: str | None) -> list[tuple]:
 # returns terms wins and its tag becomes the round's source "kind:<tag>". Each returns
 # [(display, loose key, popularity (sitelinks scale), rank or None)]; the kind model (kind_model.json) sees only
 # KIND_FEATURES of them. A second provider (e.g. scripts/kinds/kind_index.py) is one more entry here.
-KIND_PROVIDERS: list[tuple[str, object]] = [("fx_kinds", _fx_kind_terms)]
+_KCFG: dict = {}
+
+
+def kind_config() -> dict | None:
+    """The kind-index configuration stored in the serving kind model (kind_model.json "config"; written by
+    points6_kinds_compare.py fit3), or None (a kinds2 model: the Wikidata class lookup only)."""
+    if "cfg" not in _KCFG:
+        try:
+            _KCFG["cfg"] = json.loads((model_dir() / "kind_model.json").read_text(encoding="utf-8")).get("config")
+        except (OSError, ValueError):
+            _KCFG["cfg"] = None
+    return _KCFG["cfg"]
+
+
+def _kindx_terms(text: str, pat: str | None) -> list[tuple]:
+    """Kind provider "kindx" (only when the kind model carries a config): the Wikidata class lookup and the kind
+    index (points6_kindx: wpcat1 / wpcat2 / med), composed by the fitted configuration; tagged 5-tuples."""
+    cfg = kind_config() if kinds_on() else None
+    if cfg is None:
+        return []
+    import points6_kindx as X
+    return X.compose(_fx_kind_terms(text, pat), X.index_terms(text), cfg)[0]
+
+
+KIND_PROVIDERS: list[tuple[str, object]] = [("kindx", _kindx_terms), ("fx_kinds", _fx_kind_terms)]
 KIND_FEATURES = ("pct", "log_sl", "mid", "log_n", "in_hist", "hist_logit", "hist_deep", "has_rank")
 
 
@@ -201,6 +226,9 @@ def engine_terms_src(text: str) -> tuple[str | None, str | None, list[tuple]]:
         for tag, fn in KIND_PROVIDERS:
             terms = safe_call(fn, text, pat, default=[], what=f"kind provider {tag}")
             if terms:
+                if tag == "kindx":  # tagged terms: the round's source is their group (wpcat / med / fx_kinds)
+                    import points6_kindx as X
+                    tag = X.group(terms)
                 return pat, f"kind:{tag}", terms
     return pat, None, []
 
@@ -293,6 +321,22 @@ class EngineModel:
         return cls(json.loads(path.read_text(encoding="utf-8")))
 
 
+def predict_terms(em, pat: str | None, terms: list[tuple], hl: np.ndarray, hd: np.ndarray,
+                  inh: np.ndarray) -> np.ndarray:
+    """Q rows of engine terms. em: one EngineModel, or a dict tag -> EngineModel ("_all" = fallback) for tagged
+    kind terms (5th tuple field): each tag's terms get their features computed among themselves and that tag's
+    model, so a provider's terms are scored as if it were alone (points6-facts.md, "Kind index providers")."""
+    if not isinstance(em, dict):
+        return em.predict(term_features(pat, terms, hl, hd, inh))
+    tags = np.array([t[4] if len(t) > 4 else "fx_kinds" for t in terms])
+    Q = np.zeros((len(terms), 5))
+    for tag in dict.fromkeys(tags.tolist()):
+        i = np.flatnonzero(tags == tag)
+        m = em.get(tag) or em["_all"]
+        Q[i] = m.predict(term_features(pat, [terms[j] for j in i], hl[i], hd[i], inh[i]))
+    return Q
+
+
 def merge(r: dict, pat: str, terms: list[tuple], em: EngineModel, text: str, tries: int,
           max_engine: int = MAX_ENGINE_ROWS) -> dict:
     """History rows of r plus engine terms. A term whose loose key equals a history string's merges into that
@@ -312,7 +356,7 @@ def merge(r: dict, pat: str, terms: list[tuple], em: EngineModel, text: str, tri
     a = np.clip(Qh[:, 1:].sum(1), 1e-6, 1 - 1e-6)
     hl = np.where(inh, np.log(a[hrow] / (1 - a[hrow])), 0.0)
     hd = np.where(inh, Qh[hrow, 3:].sum(1) / a[hrow], 0.0)
-    Qe = em.predict(term_features(pat, terms, hl, hd, inh))
+    Qe = predict_terms(em, pat, terms, hl, hd, inh)
     e = Qe @ RF.UPTS
     new = np.flatnonzero(~inh)
     new = new[np.argsort(-e[new], kind="stable")][:max_engine]

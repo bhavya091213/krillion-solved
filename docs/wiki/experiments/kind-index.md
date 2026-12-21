@@ -55,3 +55,48 @@ method, device) and anatomy labels that differ from answers ("part of a tooth").
 
 Rebuild: `python -I scripts/kinds/build_mesh.py`, `python -I scripts/kinds/build_obo.py uberon doid hpo`, then
 `python scripts/kinds/measure_kinds.py`. Tests: `python scripts/kinds/test_kind_index.py`.
+
+## Wikipedia categories (`wpcat`, 2026-12-21)
+
+**Source.** English Wikipedia SQL dumps 20261201 (`linktarget`, `page`, `categorylinks`; 6.5 GB gzip, CC BY-SA
+4.0), stream-parsed as data (`scripts/kinds/wpcat_sqlparse.py`: column order from CREATE TABLE, one regex per
+tuple). DBpedia's category files (2022.12, about 340 MB) would have been lighter, but every download link the
+databus listed returned 404. Raw files and `SOURCE.txt` in `D:\Data\krillion-solved\kinds\raw\wpcat\`.
+
+**Category -> kind** (`wpcat_names.py`): meta / maintenance / year / people / works categories dropped by name,
+hidden categories dropped by membership; "X by Y" is a container (never a kind, traversed); head phrase = text
+before the first preposition, last word singularised, tail kept ("cocktail with gin"); "Types of X" ->
+"type of x" + synonyms "x", "x type"; "A and B Zs" -> "a and b z" + synonyms "a z", "b z"; compound "... shapes /
+varieties / cultivars" also registers the rest. Per key the best category rank wins (plural set category >
+synonym > singular topic category).
+**Members** (`wpcat_build.py`): depth 1 = article in the category; depth 2 = article in a subcategory with the
+same singular head noun ("French cheeses" under "Cheeses"), reached through up to 2 containers. Cap 2: deeper
+levels and a shared-modifier rule both pulled in events, drinks and organisations. Dropped: redirects,
+disambiguation / set-index pages, people, list / "X in Y" pages, the topic article itself; categories whose
+articles are mostly people; categories with < 5 raw articles (so an empty "Korean soups" cannot claim the key);
+kinds outside 5..3,000 members. Result: 415,893 kind keys (6,307 synonyms), 17.7M rows (9.1M at depth 1), `index/wpcat.parquet` 0.3 GB.
+
+**Dev measurement** (`wpcat_measure.py`, 1,274 dev prompts; report `kinds\reports\wpcat_measure.json`). 472
+prompts resolve (27 only after dropping the leading demonym). Precision = members that are accepted answers.
+
+| | members | hits | precision micro / macro | recall plankton / schooler / rare / deepcut / krillion |
+|---|---|---|---|---|
+| depth 1 | 20,917 | 5,127 | 24.5% / 12.9% | 12.0 / 8.7 / 3.8 / 0.5 / 7.9% |
+| depth <= 2 | 250,560 | 24,945 | 10.0% / 15.7% | 39.9 / 32.7 / 16.6 / 2.8 / 32.9% |
+
+New reach (accepted members not among the points6 candidates: 10,000 history candidates + fact terms; only the
+82 resolved prompts that have a points6 round): depth 1 162 of 1,335 hits, depth 2 2,690 of 6,778 (14 krillion,
+387 rare, 2,217 deepcut). Best prompts: fixed sets (landlocked country, NFL team, chemical element, brass
+instrument, shade of blue). Worst: spelling prompts whose head is "English word", and broad heads (city, animal,
+national park) where the prompt's clause does the selecting. Excluding "X in <place>" subcategories at depth 2
+lowered krillion recall 34% -> 28% (earlier build) without a precision gain, so it is not used.
+
+Hand-typed kinds (members): sports injury 36, nut butter 6, fermented food 139, Japanese noodle 12, Korean soup 46, Thai curry 17,
+Chinese dumpling 21, street food 155, cocktail 362, knot 229, card game 759, martial art 232 (some events), typeface 507, cheese
+523, dog breed 636. No hit: pasta shape (Wikipedia has "Types of pasta" only), Indonesian
+dish (only the topic category "Indonesian cuisine"), Filipino dessert (category is named "Philippine ...": a
+demonym alias table would fix it).
+
+Rebuild: downloads per `SOURCE.txt`, then `python scripts/kinds/wpcat_extract.py` (40 min, one pass per dump),
+`python scripts/kinds/wpcat_build.py` (4 min, about 5 GB RAM), `python scripts/kinds/wpcat_measure.py`.
+Tests: `python scripts/kinds/test_wpcat.py`. Not wired into the solver.

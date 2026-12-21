@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Krillion solver map</title>
-<meta name="claude:search" content="An interactive map of a solver for the word game Krillion: a flowchart of the current pipeline from prompt to ranked guesses, with a parallel chat-model route and a planned distillation branch. Each box opens a page for one approach (baselines, tree ranker, feature experiments, text models, similar prompts, taste types, chat curator, live solver, live games, locked test) with a summary, a stats table and a verdict. Deep-sea teal with coral accents; a research dashboard and experiment scoreboard.">
+<meta name="claude:search" content="An interactive map of a solver for the word game Krillion that plays for a game total of 500+ without language models: a flowchart of the current pipeline (rule parser, history candidates, Wikidata fact engine, tier model, expected-points guess order, re-planning after rejections), pages on the 500+ metric, rule engine, re-planning, the label leak, drift in the game, the refit, vocabulary pool v2, the fact engine, points6, live results, what did not work and open questions, plus the earlier Krillion-first and language-model approaches. Deep-sea teal with coral accents; a research dashboard and experiment scoreboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -31,6 +31,7 @@ nav .scroll{display:flex;gap:6px;max-width:1240px;margin:0 auto;padding:8px 0}
 nav a{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:22px;color:var(--seaink);text-decoration:none;font-weight:500;font-size:15px}
 nav a:hover{background:#13606f}
 nav a[aria-current=page]{background:var(--coral);color:#2a0c07}
+nav .sep{flex:none;display:inline-flex;align-items:center;min-height:44px;margin-left:8px;padding:0 6px 0 16px;border-left:1px solid #1d6372;color:#bfe0e4;font-size:13px;font-weight:600;white-space:nowrap}
 a:focus-visible,nav a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 pre,.scroll{overflow-x:auto}.scroll a{flex:none}
 .fig{margin:0}
@@ -94,11 +95,25 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <header class="band">
 <div class="wrap">
 <h1>Krillion solver map</h1>
-<p>The trained local ranker finds the Krillion 7.8% of the time on development prompts and 3.8% on the locked test. The only live Krillion so far came from a chat model. A local points policy now scores 520 of 700 on a live day, and a chat model shown examples from similar past prompts is the best candidate source measured.</p>
+<p>Since 20 December 2026 the solver plays for points, not for the Krillion, and uses no language model. The goal is a game total of 500 or more out of 700. In simulations on past prompts the current solver reaches 500 in 7.8% of games, and in 15.0% on recent archive days. In real games it has scored 430 on a first play and up to 595 on replays.</p>
 </div>
 </header>
 <nav aria-label="Approaches"><div class="scroll" id="nav">
-<a href="#map">Map</a>
+<a href="#map">Overview</a>
+<a href="#metric">500+ metric</a>
+<a href="#rules">Rule engine</a>
+<a href="#adaptive">Re-planning</a>
+<a href="#leak">Label leak</a>
+<a href="#drift">Drift</a>
+<a href="#refit">Refit</a>
+<a href="#pool-v2">Pool v2</a>
+<a href="#facts">Fact engine</a>
+<a href="#points6">points6</a>
+<a href="#live">Live results</a>
+<a href="#not-worked">What did not work</a>
+<a href="#open">Open questions</a>
+<span class="sep">Earlier approaches</span>
+<a href="#map-v1">Earlier pipeline</a>
 <a href="#baselines">Baselines</a>
 <a href="#tree">Tree ranker</a>
 <a href="#features">Feature experiments</a>
@@ -111,14 +126,424 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <a href="#points">Points policy</a>
 <a href="#pool">Wikipedia pool</a>
 <a href="#live-solver">Live solver</a>
-<a href="#live-games">Live games</a>
+<a href="#live-games">Chat-model games</a>
 <a href="#test">Locked test</a>
 </div></nav>
 
 <main>
-<!-- MAP -->
+<!-- OVERVIEW (current direction) -->
 <section id="p-map" data-v="map" class="band"><div class="wrap">
-<h2>Current pipeline</h2>
+<h2>Current pipeline: points, no language model</h2>
+<p>The solver no longer tries to name the Krillion first. It tries to land the best tier it can in every round, because a rejected guess is free and the first accepted guess ends the round. Everything runs locally with sentence-embedding similarity, tree models, rule code and knowledge tables; there is no language model anywhere.</p>
+<figure class="fig">
+<div class="scroll">
+<svg viewBox="0 0 1090 320" role="img" aria-label="Current pipeline: the prompt goes to a rule parser that applies spelling and sound rules before scoring; candidates come from the answer lists of the 40 most similar past prompts, cut to 10,000 by an acceptance model; a fact engine adds Wikidata terms where the prompt states a fact; a five-class tier model scores every candidate; the guess order maximises expected points with a safe last try; play re-plans after every rejection. A vocabulary pool v2 is built but not wired in.">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="rl" x="150" y="26">Runs locally, no language model (solver version points6)</text>
+
+<rect class="bx" x="10" y="40" width="110" height="100" rx="10"/>
+<text class="t" x="65" y="72" text-anchor="middle">Prompt</text>
+<text x="65" y="94" text-anchor="middle">"Name a ..."</text>
+<text class="m" x="65" y="114" text-anchor="middle">7 per game</text>
+
+<a href="#rules"><rect class="bx" x="150" y="40" width="160" height="100" rx="10"/>
+<text class="t" x="164" y="64">Rule parser</text>
+<text class="s" x="164" y="86">40% get a rule</text>
+<text class="m" x="164" y="106">spelling and sound</text>
+<text class="m" x="164" y="122">rules, before scoring</text></a>
+
+<a href="#live-solver"><rect class="bx" x="340" y="40" width="190" height="100" rx="10"/>
+<text class="t" x="354" y="64">Candidates</text>
+<text class="s" x="354" y="86">cut to 10,000</text>
+<text class="m" x="354" y="106">answer lists of the 40</text>
+<text class="m" x="354" y="122">most similar past prompts</text></a>
+
+<a href="#refit"><rect class="bx" x="560" y="40" width="160" height="100" rx="10"/>
+<text class="t" x="574" y="64">Tier model</text>
+<text class="s" x="574" y="86">5 classes</text>
+<text class="m" x="574" y="106">rejected, common, rare,</text>
+<text class="m" x="574" y="122">deep cut, Krillion</text></a>
+
+<a href="#metric"><rect class="bx" x="750" y="40" width="160" height="100" rx="10"/>
+<text class="t" x="764" y="64">Guess order</text>
+<text class="s" x="764" y="86">expected points</text>
+<text class="m" x="764" y="106">safe last try</text>
+<text class="m" x="764" y="122">16 tries a round</text></a>
+
+<a href="#adaptive"><rect class="bx" x="940" y="40" width="140" height="100" rx="10"/>
+<text class="t" x="954" y="64">Play</text>
+<text class="s" x="954" y="86">re-plan after</text>
+<text class="m" x="954" y="106">every rejection</text>
+<text class="m" x="954" y="122">first play: 430</text></a>
+
+<line class="ln" x1="120" y1="90" x2="148" y2="90" marker-end="url(#ar2)"/>
+<line class="ln" x1="310" y1="90" x2="338" y2="90" marker-end="url(#ar2)"/>
+<line class="ln" x1="530" y1="90" x2="558" y2="90" marker-end="url(#ar2)"/>
+<line class="ln" x1="720" y1="90" x2="748" y2="90" marker-end="url(#ar2)"/>
+<line class="ln" x1="910" y1="90" x2="938" y2="90" marker-end="url(#ar2)"/>
+
+<a href="#facts"><rect class="bx" x="340" y="190" width="190" height="80" rx="10"/>
+<text class="t" x="354" y="214">Fact engine</text>
+<text class="s" x="354" y="236">211 of 1,274 prompts</text>
+<text class="m" x="354" y="256">Wikidata terms for facts</text></a>
+<polyline class="ln" points="65,140 65,300 435,300 435,272" marker-end="url(#ar2)"/>
+<polyline class="ln" points="530,230 640,230 640,142" marker-end="url(#ar2)"/>
+<text class="m" x="585" y="222" text-anchor="middle">+ fact terms</text>
+
+<a href="#pool-v2"><rect class="bx" x="150" y="190" width="160" height="80" rx="10" stroke-dasharray="6 4"/>
+<text class="t" x="164" y="214">Pool v2</text>
+<text class="s" x="164" y="236">34.9M terms</text>
+<text class="m" x="164" y="256">built, not wired in</text></a>
+<polyline class="pl" points="230,190 230,166 400,166 400,142" marker-end="url(#ar2)"/>
+
+<polyline class="ln" points="1010,140 1010,200 830,200 830,142" marker-end="url(#ar2)"/>
+<text class="m" x="920" y="220" text-anchor="middle">after each rejection</text>
+</svg>
+</div>
+<figcaption>Solid boxes are in the live solver (version points6); the dashed box is built but not used. Click a box to open its page. Every "simulation" figure on these pages is a replay of past prompts with the answer lists hidden from the solver; "real game" and "replay" figures were scored by the game itself.</figcaption>
+</figure>
+
+<div class="kpis">
+<div class="kpi"><b>7.8%</b><span>of simulated games reach 500, all past prompts, 16 tries <span class="tag cv">simulation</span></span></div>
+<div class="kpi"><b>15.0%</b><span>of simulated games reach 500, archive days 101-156 <span class="tag cv">simulation</span></span></div>
+<div class="kpi"><b>430</b><span>day 159, first play, better than 91% of players <span class="tag lv">real game</span></span></div>
+<div class="kpi"><b class="c">595</b><span>day 158, signed-out replay, re-planning solver <span class="tag lv">replay</span></span></div>
+</div>
+
+<h3>Where things stand</h3>
+<p>The current solver is called points6. It combines a rule engine for spelling and sound rules, candidates from past answer lists, facts from Wikidata, a tier model refitted after a label leak was found, and re-planning after every rejected guess. On all 1,274 development prompts it reaches 500 in 7.8% of simulated games, with a mean game of 367. On recent archive days, which look more like today's game, it reaches 500 in 15.0%.</p>
+<p>The game has drifted: answer lists are now far longer than in the early archive, which makes deep cuts easier to hit. That is why results are now reported for archive days 101-156 as well as for all prompts. Older offline numbers, measured before the leak was found, are inflated and are marked as such.</p>
+
+<h3>Current direction</h3>
+<div class="pages">
+<a href="#metric"><strong>The 500+ metric</strong><span>the goal</span></a>
+<a href="#rules"><strong>Rule engine</strong><span>in use</span></a>
+<a href="#adaptive"><strong>Re-planning</strong><span>in use</span></a>
+<a href="#leak"><strong>Label leak</strong><span>fixed</span></a>
+<a href="#drift"><strong>Drift in the game</strong><span>changes the reporting</span></a>
+<a href="#refit"><strong>Refit</strong><span>in use</span></a>
+<a href="#pool-v2"><strong>Pool v2</strong><span>built, not wired in</span></a>
+<a href="#facts"><strong>Wikidata and fact engine</strong><span>in use</span></a>
+<a href="#points6"><strong>points6</strong><span>current solver</span></a>
+<a href="#live"><strong>Live results</strong><span>3 days, real games</span></a>
+<a href="#not-worked"><strong>What did not work</strong><span>9 dead ends</span></a>
+<a href="#open"><strong>Open questions</strong><span>5 open</span></a>
+</div>
+<h3>Earlier approaches</h3>
+<div class="pages">
+<a href="#map-v1"><strong>Earlier pipeline</strong><span>Krillion first</span></a>
+<a href="#generate"><strong>Candidate generation</strong><span>language model, set aside</span></a>
+<a href="#points"><strong>Points policy</strong><span>root of the current solver</span></a>
+<a href="#live-games"><strong>Chat-model games</strong><span>days 157-158</span></a>
+</div>
+
+<div class="cols">
+<div>
+<h3>The game</h3>
+<p>krillion.io gives 7 prompts per game, each "Name a ...". A rejected guess costs nothing; the first accepted guess ends the round with its tier's points. About 16 guesses fit in a 25-second round.</p>
+<div class="tiers"><span>plankton 10</span><span>too clever 15</span><span>schooler 30</span><span>rare 60</span><span>deep cut 85</span><span>Krillion 100</span></div>
+</div>
+<div>
+<h3>Terms</h3>
+<dl>
+<dt>500+ rate</dt><dd>Share of simulated 7-round games that total 500 or more.</dd>
+<dt>Mean game</dt><dd>Average game total in the same simulation.</dd>
+<dt>Tries</dt><dd>Guesses allowed per round; 16 unless stated.</dd>
+<dt>Fold-honest</dt><dd>Each prompt is scored by models that never saw it or its answers.</dd>
+<dt>Replay</dt><dd>A real game played signed out after the day's first play.</dd>
+<dt>Pre-fix</dt><dd>Measured before the label leak was fixed; inflated.</dd>
+</dl>
+</div>
+</div>
+</div></section>
+
+<!-- METRIC -->
+<section id="p-metric" data-v="metric" class="band" hidden><div class="wrap">
+<h2>The 500+ metric and the tries curve</h2>
+<p>The goal is now a game total of 500 or more. Five deep cuts and two rares make 545; seven deep cuts make 595. The metric replaced the top-1 Krillion rate because the game pays for every high tier, not only the Krillion. The best Krillion ranker named the Krillion first on only 3.8% of locked test prompts, and on day 158 a Krillion-first solver scored 290 in a real game where the points solver scored 520.</p>
+<p>The solver orders its guesses by expected points. A tier model gives each candidate a chance of being rejected, common, rare, deep cut or Krillion; a planner then picks the order that maximises expected points, knowing that a rejection is free. The last try is kept for the candidate most likely to be accepted at all, so the round rarely ends empty.</p>
+<h3>What 500 takes</h3>
+<p>Roughly 70-80% of rounds must end on a deep cut or better. With the candidate lists of the time, a deep cut was among the candidates for 98% of prompts but in the model's top 6 for only 30%. The limit was ranking, not ordering: reordering the six chosen guesses perfectly would only have lifted 500+ at 6 tries from 1.0% to 1.5%.</p>
+<h3>The tries curve <span class="tag cv">simulation, pre-fix</span></h3>
+<div class="bars" aria-label="Share of simulated games reaching 500 by tries per round, points2 policy, before the leak fix">
+<div class="bar"><span>6 tries</span><i style="width:4.7%"></i><em>1.0%</em></div>
+<div class="bar"><span>10 tries</span><i style="width:14.6%"></i><em>3.1%</em></div>
+<div class="bar"><span>15 tries</span><i style="width:28.2%"></i><em>6.0%</em></div>
+<div class="bar"><span>20 tries</span><i style="width:39.4%"></i><em>8.4%</em></div>
+<div class="bar"><span>30 tries</span><i style="width:57.7%"></i><em>12.3%</em></div>
+<div class="bar"><span>40 tries</span><i style="width:77.9%"></i><em>16.6%</em></div>
+<div class="bar"><span>60 tries</span><i class="c" style="width:100%"></i><em>21.3%</em></div>
+</div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Tries <span class="tag cv">simulation, pre-fix</span></th><th>Games at 500+</th><th>Mean game</th><th>Rounds with nothing accepted</th></tr></thead>
+<tbody>
+<tr><td>6</td><td>1.0%</td><td>270</td><td>37%</td></tr>
+<tr><td>10</td><td>3.1%</td><td>312</td><td>32%</td></tr>
+<tr><td>15</td><td>6.0%</td><td>341</td><td>29%</td></tr>
+<tr><td>20</td><td>8.4%</td><td>358</td><td>28%</td></tr>
+<tr><td>30</td><td>12.3%</td><td>382</td><td>24%</td></tr>
+<tr><td>40</td><td>16.6%</td><td>399</td><td>22%</td></tr>
+<tr><td>60</td><td>21.3%</td><td>416</td><td>21%</td></tr>
+</tbody></table></div>
+<p class="note">Points policy v2 (points2) on 574 development prompts, measured before the label leak was found, so every row is inflated. Honest figures for the same policy: 0.4% and mean 236 at 6 tries, 3.6% and mean 321 at 16 tries.</p>
+<p>Each extra try adds about half a point of 500+ rate up to 15 tries and less after that, and the curve does not flatten within 60 tries. No change to the ordering itself (deep cut first, more safe tries, more risk when behind) beat the expected-points planner by more than noise.</p>
+<p class="verdict"><b>Verdict:</b> 500+ at 16 tries is the headline metric, with mean game beside it. Better candidates and better tier estimates move it; ordering tricks do not.</p>
+</div></section>
+
+<!-- RULES -->
+<section id="p-rules" data-v="rules" class="band" hidden><div class="wrap">
+<h2>Rule engine: spelling and sound rules first</h2>
+<p>Many prompts carry a literal rule: a letter it starts or ends with, a length, a word it must contain, a rhyme, a number of syllables, a silent letter. The game applies spelling rules exactly, so a candidate that breaks the rule can never be accepted. The rule engine parses these rules with hand-written patterns and checks every candidate exactly, using the CMU Pronouncing Dictionary for sound rules. Candidates that fail are removed before the tier model scores anything.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Prompt kind <span class="tag cv">development prompts</span></th><th>Share</th></tr></thead>
+<tbody>
+<tr><td>A plain type ("a breed of dog")</td><td>39%</td></tr>
+<tr><td>A fact about the answer</td><td>29%</td></tr>
+<tr><td>A franchise</td><td>14%</td></tr>
+<tr><td>A spelling rule</td><td>9%</td></tr>
+<tr><td>An association</td><td>6%</td></tr>
+<tr class="hi"><td>Prompts that get a runnable rule</td><td>40%</td></tr>
+</tbody></table></div>
+<h3>Effect on points per round</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Measurement <span class="tag cv">simulation</span></th><th>Without rules</th><th>With rules</th><th>Measured</th></tr></thead>
+<tbody>
+<tr><td>105 rule prompts, hard filter plus deep-cut-first order</td><td>61.7</td><td>74.6</td><td>pre-fix</td></tr>
+<tr><td>Rule prompts, rules applied before scoring (points3), 16 tries</td><td>74.3</td><td>80.4</td><td>pre-fix</td></tr>
+<tr class="hi"><td>Rule prompts, same step in the refitted solver, 16 tries</td><td>73.2</td><td>80.1</td><td>after the fix</td></tr>
+</tbody></table></div>
+<p class="note">With points3 the share of all games reaching 500 at 16 tries went from 6.1% to 6.8% (pre-fix). Rule-failing guesses were never the accepted ones; the gain comes from not wasting tries on them.</p>
+<p class="verdict"><b>Verdict:</b> in use in every solver since points3. It cannot help the prompts with no literal rule, which are most of them.</p>
+</div></section>
+
+<!-- ADAPTIVE -->
+<section id="p-adaptive" data-v="adaptive" class="band" hidden><div class="wrap">
+<h2>Adaptive re-planning</h2>
+<p>A rejected guess is evidence. After the first guess in a fixed order is rejected, the next 60 candidates are accepted only 0.63 times as often as the tier model predicts, and 0.45 times after 11 rejections. Candidates that came from the same past prompts as the rejected guesses drop the most: 0.43 times, against 0.76 times for candidates from untouched sources. So after every rejection the solver lowers its beliefs and plans the remaining guesses again.</p>
+<p>Two update methods were tried: a simple rule that discounts candidates sharing sources with rejected guesses, and a small learned model that predicts the discount.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Measurement, 16 tries</th><th>Fixed order</th><th>Re-planning</th><th>Measured</th></tr></thead>
+<tbody>
+<tr><td>Source rule, games at 500+ <span class="tag cv">simulation</span></td><td>6.3%</td><td>9.4%</td><td>pre-fix</td></tr>
+<tr><td>Source rule, honest data <span class="tag cv">simulation</span></td><td colspan="2">+0.0 points, give or take 0.8</td><td>after the fix</td></tr>
+<tr><td>Learned update, games at 500+ <span class="tag cv">simulation</span></td><td>3.9%</td><td>5.3%</td><td>after the fix</td></tr>
+<tr><td>Learned update, mean game <span class="tag cv">simulation</span></td><td>324</td><td>345</td><td>after the fix</td></tr>
+<tr class="hi"><td>Learned update on the refit, days 101-156 <span class="tag cv">simulation</span></td><td>9.5% / 372</td><td>12.6% / 401</td><td>after the fix</td></tr>
+<tr><td>Day 158, signed-out replays <span class="tag lv">replay</span></td><td>545</td><td>595</td><td>real game</td></tr>
+</tbody></table></div>
+<p>The simple rule looked strong before the leak fix and is worth nothing after it; the learned update keeps a real gain. At 6 tries re-planning changes little, because there is not enough room to use what a rejection teaches. In points6, fact-engine terms keep about half their estimate after a rejection (an earlier setting kept 0.16 of it); play results did not change beyond noise.</p>
+<p class="verdict"><b>Verdict:</b> in use, with the learned update. Play falls back to the fixed order on any error.</p>
+</div></section>
+
+<!-- LEAK -->
+<section id="p-leak" data-v="leak" class="band" hidden><div class="wrap">
+<h2>The label leak and the honest baseline</h2>
+<p>The tier model had seven features that counted how often an answer earned each tier in other prompts. They were computed "leave one out": over every prompt except the one being scored. That sounds safe, but it is not. For a given answer the count is exactly one lower when the answer is accepted in the scored prompt, and other features identify the answer, so a deep enough tree can read the label straight back. In 81% of the answer groups that have both labels, the count plus the label is constant.</p>
+<p>Two more faults turned up at the same time: the candidate path used the locked test set's answer lists as history, and prompts with identical text were not kept apart. In live play a new prompt is never in the counts, so the model was also trained on a signal that does not exist when it plays.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Points2 policy <span class="tag cv">simulation</span></th><th>Reported before</th><th>Honest</th></tr></thead>
+<tbody>
+<tr class="hi"><td>16 tries: games at 500+ / mean game</td><td>6.1% / 341</td><td>3.6% / 321</td></tr>
+<tr><td>6 tries: games at 500+ / mean game</td><td>1.0% / 270</td><td>0.4% / 236</td></tr>
+<tr><td>All 1,274 development prompts, 16 tries</td><td>7.6% / 356</td><td>3.5% / 321</td></tr>
+<tr><td>152 past games, 16 tries: games at 500+</td><td>11.2%</td><td>4.6%</td></tr>
+</tbody></table></div>
+<p>Part of the drop is not leak but a smaller history: offline, history is now the other four development folds (about 1,020 prompts) instead of every other prompt (about 1,620, test included). Krillion coverage of the candidates falls from 43% to 38%, while deep-cut coverage barely moves (98.1% to 97.9%). Live play keeps the full history, so the honest numbers are, if anything, slightly pessimistic about live play.</p>
+<p>Once honest, the count features are worth about nothing: dropping them gives the same results. The model is also somewhat overconfident on the guesses it actually makes: it predicts 22% acceptance where 18% is observed.</p>
+<h3>Which numbers are inflated</h3>
+<p>Every offline points, points2 and points3 number measured before the fix: the <a href="#points">Points policy</a> page, the tries curve on the <a href="#metric">500+ metric</a> page, the first two rows of the <a href="#rules">rule engine</a> table, the source-rule row on the <a href="#adaptive">re-planning</a> page, and the tier-model re-ordering on the <a href="#generate">Candidate generation</a> page. Coverage numbers (how many answers a vocabulary holds) and real-game scores are not affected. The Krillion ranker on the earlier pages is a different model that passed its own leak audit.</p>
+<p class="verdict"><b>Verdict:</b> fixed with fold-honest history for every history-derived feature. All numbers from the <a href="#refit">refit</a> onwards are honest.</p>
+</div></section>
+
+<!-- DRIFT -->
+<section id="p-drift" data-v="drift" class="band" hidden><div class="wrap">
+<h2>Drift in the game</h2>
+<p>The game has changed over its archive. Answer lists have grown about sixtyfold, and longer lists mean more accepted answers in the deep-cut tier. A solver that is average on the early archive does much better on recent days, so numbers pooled over the whole archive understate how it plays today.</p>
+<div class="bars" aria-label="Median answer-list size by archive day">
+<div class="bar"><span>Days 1-20</span><i style="width:1.6%"></i><em>61</em></div>
+<div class="bar"><span>Days 41-60</span><i style="width:5.9%"></i><em>221</em></div>
+<div class="bar"><span>Days 81-100</span><i style="width:17.2%"></i><em>639</em></div>
+<div class="bar"><span>Days 101-120</span><i style="width:40.4%"></i><em>1,504</em></div>
+<div class="bar"><span>Days 121-140</span><i style="width:93.0%"></i><em>3,459</em></div>
+<div class="bar"><span>Days 141-156</span><i class="c" style="width:100%"></i><em>3,720</em></div>
+</div>
+<p class="note">Median number of accepted answers per prompt, by archive day.</p>
+<h3>The same solver, by era <span class="tag cv">simulation</span></h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Prompts (leak-free baseline, 16 tries)</th><th>n</th><th>Games at 500+</th><th>Mean game</th></tr></thead>
+<tbody>
+<tr><td>Days 1-60</td><td>410</td><td>3.0%</td><td>312</td></tr>
+<tr><td>Days 61-120</td><td>412</td><td>4.8%</td><td>345</td></tr>
+<tr><td>Days 121-156</td><td>42</td><td>3.6%</td><td>332</td></tr>
+<tr class="hi"><td>Days 101-156</td><td>182</td><td>6.2%</td><td>358</td></tr>
+<tr><td>Unlimited games</td><td>410</td><td>2.8%</td><td>307</td></tr>
+<tr><td>All development prompts</td><td>1,274</td><td>3.5%</td><td>321</td></tr>
+</tbody></table></div>
+<h3>Why results are now reported for days 101-156</h3>
+<p>The newest days are the best guide to today's game, but the development set holds only 42 prompts from days 121-156: the locked test set holds 210 of those 252 prompts and is not to be used. Days 101-156 give 182 development prompts, enough for a usable estimate. From the refit onwards, each change is judged on those days (fold-honest, 16 tries), checked forward in time (train on older days, test on the 42 newest), and must not lose on all prompts pooled.</p>
+<p class="verdict"><b>Verdict:</b> report recent days and all days side by side. Even days 101-156 have wide error bars.</p>
+</div></section>
+
+<!-- REFIT -->
+<section id="p-refit" data-v="refit" class="band" hidden><div class="wrap">
+<h2>The refit (points5)</h2>
+<p>The refit (points5) retrains the tier model on leak-free data and judges it on archive days 101-156. The chosen version adds four topic features, trains on "hard" rows (candidates a first model ranked high), and gives recent days more weight. Recalibration is left out.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>16 tries <span class="tag cv">simulation</span></th><th>Reference</th><th>Refit</th><th>Difference</th></tr></thead>
+<tbody>
+<tr class="hi"><td>Days 101-156: games at 500+ / mean game</td><td>5.7% / 352</td><td>9.6% / 374</td><td>+3.9 (give or take 2.7) / +21 (16)</td></tr>
+<tr><td>All prompts pooled</td><td></td><td>3.6% / 319</td><td>no change</td></tr>
+<tr><td>Forward in time, 42 newest prompts</td><td>8.6% / 370</td><td>12.2% / 385</td><td>+3.6 (6.4) / +15 (32)</td></tr>
+<tr><td>With learned re-planning, days 101-156</td><td>9.5% / 372</td><td>12.6% / 401</td><td>+3.1 (2.7) / +28 (12)</td></tr>
+<tr><td>Rule prompts, points per round</td><td>73.2</td><td>80.1</td><td>rules applied before scoring</td></tr>
+</tbody></table></div>
+<p>The gain points the same way everywhere but is only 1.4 standard errors on the main slice: suggestive, not proven. It comes from the recent-day weights; topic features and hard rows on their own do nothing measurable. Isotonic recalibration hurts (6 to 13 points of mean game pooled) and is not used.</p>
+<p>In a real game, the refit replayed day 159 for 490 points, better than 98% of players, against 430 for points3 on its first play that day. The replay was not a first play, but the model and its settings were fixed without reference to that day.</p>
+<p class="verdict"><b>Verdict:</b> in use as the tier model under points6. Open decision: which history the solver should use at play time (see <a href="#open">Open questions</a>).</p>
+</div></section>
+
+<!-- POOL V2 -->
+<section id="p-pool-v2" data-v="pool-v2" class="band" hidden><div class="wrap">
+<h2>Vocabulary pool v2</h2>
+<p>About one Krillion in five is not among the strings the solver can guess. Pool v2 gathers every measured source (Wikipedia titles, sister projects, other languages, topic wikis, word lists) into one deduplicated table of 34.9 million terms. Each term sits in a gate, and a prompt only opens the gates that suit it, because every extra term is another possible wrong guess.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Gate</th><th>Terms</th></tr></thead>
+<tbody>
+<tr><td>Default</td><td>8.5M</td></tr>
+<tr><td>Word</td><td>6.9M</td></tr>
+<tr><td>Food and brand</td><td>8.5M</td></tr>
+<tr><td>Long tail</td><td>3.9M</td></tr>
+<tr><td>Low value (not embedded)</td><td>7.0M</td></tr>
+<tr class="hi"><td>All</td><td>34.9M</td></tr>
+</tbody></table></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Coverage of development answers</th><th>Old pool</th><th>Pool v2</th></tr></thead>
+<tbody>
+<tr class="hi"><td>Krillions, gates chosen per prompt</td><td>81.9%</td><td>87.5%</td></tr>
+<tr><td>Krillions, every gate open</td><td>81.9%</td><td>89.9%</td></tr>
+<tr><td>Deep cuts, gates chosen per prompt</td><td>38.7%</td><td>46.1%</td></tr>
+</tbody></table></div>
+<p>Coverage is not points. Strings that no past game has seen are hard for the tier model to judge, and earlier attempts to add vocabulary without such a judge did not raise points (see <a href="#not-worked">What did not work</a>).</p>
+<p class="verdict"><b>Verdict:</b> built and measured, not yet used by the live solver.</p>
+</div></section>
+
+<!-- FACTS -->
+<section id="p-facts" data-v="facts" class="band" hidden><div class="wrap">
+<h2>Wikidata and the fact engine</h2>
+<p>A Krillion is usually defined by a fact about the answer, and about 29% of prompts state a fact outright: a location, a number, a time, a relation to a named thing, an origin, an occupation. The fact engine turns such prompts into queries over Wikidata and adds the matching items as candidates.</p>
+<h3>The table</h3>
+<p>The full Wikidata dump (about 158 GB) was streamed, at about 13,500 entities a second, into a compact table: labels, aliases, Wikipedia links, about 45 properties and a class tree. A small query layer finds a class, lists its members, filters them and takes the top N within a group, for example the five most populous countries of a continent. A class word alone is far too loose: the class behind "country" has recall 0.69 and precision 0.006, so queries must be combined with popularity and the prompt's own rules.</p>
+<h3>The engine</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Fact prompts, 16 tries <span class="tag cv">simulation</span></th><th>Rounds with something accepted</th><th>Points per round</th></tr></thead>
+<tbody>
+<tr><td>Tier model alone, 128 resolved prompts</td><td>66%</td><td>42.0</td></tr>
+<tr><td>Engine terms only, least popular first</td><td>80%</td><td>57.1</td></tr>
+<tr><td>Engine on the model's 43 empty rounds</td><td>79%</td><td>55.5</td></tr>
+</tbody></table></div>
+<p class="note">First run, with the table 68.5% complete: a query for 194 of 1,274 development prompts (15%), 158 resolved. Rebuilt on the complete table: a query for 221 prompts, 211 resolved. The engine's memory was cut from 13-15 GB to about 3 GB so it can sit beside the solver.</p>
+<p>Gaps remain: band members, species with incomplete parent chains, and class words that pick the wrong sense. Prompts that rank items ("top 5 by population") have no examples among the development prompts.</p>
+<p class="verdict"><b>Verdict:</b> in use as an extra candidate source in points6. Bare class queries are used to filter, not to guess.</p>
+</div></section>
+
+<!-- POINTS6 -->
+<section id="p-points6" data-v="points6" class="band" hidden><div class="wrap">
+<h2>points6: the refit plus facts</h2>
+<p>points6 is the refit with fact-engine terms added as an extra candidate source, ordered by the same expected-points planner and re-planned after every rejection. When a ranking query defines the answer set exactly (3 to 300 items), that set is guessed first, least popular members first, with history candidates after it.</p>
+<h3>On the earlier, partial table <span class="tag cv">simulation</span></h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>16 tries, re-planning</th><th>Refit</th><th>points6</th></tr></thead>
+<tbody>
+<tr class="hi"><td>137 fact prompts with engine terms: points per round</td><td>50.7</td><td>73.8</td></tr>
+<tr><td>Same prompts: rounds with something accepted</td><td>80%</td><td>98.5%</td></tr>
+<tr><td>All prompts: games at 500+ / mean game</td><td>5.2% / 345</td><td>7.2% / 363</td></tr>
+</tbody></table></div>
+<p class="note">Measured with the table 81% complete.</p>
+<h3>On the complete table <span class="tag cv">simulation</span></h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>16 tries, re-planning</th><th>Refit</th><th>points6</th><th>Difference</th></tr></thead>
+<tbody>
+<tr class="hi"><td>All 1,274 prompts: games at 500+</td><td>5.3%</td><td>7.8%</td><td>+2.5 (give or take 0.5)</td></tr>
+<tr><td>All prompts: mean game</td><td>346</td><td>367</td><td>+21 (3)</td></tr>
+<tr><td>All prompts: rounds with nothing accepted</td><td>23.3%</td><td>21.0%</td><td></td></tr>
+<tr><td>Days 101-156: games at 500+</td><td>14.2%</td><td>15.0%</td><td>within noise</td></tr>
+</tbody></table></div>
+<p>The recent days barely move because only 7 of their 182 prompts get a fact query. In a real game, points6 replayed day 159 for 545, better than 99% of players; see <a href="#live">Live results</a> for why that replay is a check of a fix and not an independent test.</p>
+<p class="verdict"><b>Verdict:</b> the current solver. Facts help clearly where they apply; they apply to few recent prompts.</p>
+</div></section>
+
+<!-- LIVE RESULTS -->
+<section id="p-live" data-v="live" class="band" hidden><div class="wrap">
+<h2>Live results</h2>
+<p>These are real games, scored by the game itself; nothing on this page is a simulation. A first play is the day's game played once. A replay is the same day played again in a signed-out browser after the first play. The solver never sees the answers in either case, but replays are not first plays and count as weaker evidence. Each day is one game of seven rounds, so these show what is possible, not a rate.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Day <span class="tag lv">real game</span></th><th>Solver</th><th>Kind of play</th><th>Tries</th><th>Points</th><th>Better than</th></tr></thead>
+<tbody>
+<tr><td>158</td><td>Old Krillion-first solver</td><td>Replay</td><td>6</td><td>290</td><td>39%</td></tr>
+<tr><td>158</td><td>Points policy (points)</td><td>Replay</td><td>6</td><td>520</td><td>98%</td></tr>
+<tr><td>158</td><td>Points policy v2 (points2)</td><td>Replay</td><td>6</td><td>520</td><td>98%</td></tr>
+<tr><td>158</td><td>points3, fixed order</td><td>Replay</td><td>16</td><td>545</td><td>99%</td></tr>
+<tr class="hi"><td>158</td><td>points3, re-planning</td><td>Replay</td><td>16</td><td>595</td><td>99.76%</td></tr>
+<tr class="hi"><td>159</td><td>points3, re-planning</td><td>First play</td><td>16</td><td>430</td><td>91%</td></tr>
+<tr><td>159</td><td>Refit (points5)</td><td>Replay</td><td>16</td><td>490</td><td>98%</td></tr>
+<tr><td>159</td><td>points6</td><td>Replay</td><td>16</td><td>545</td><td>99%</td></tr>
+</tbody></table></div>
+<h3>Day 159 round by round</h3>
+<p>On its first play, points3 took four deep cuts, one rare and one schooler, and one round ended with nothing accepted. That round asked for a country in its continent's top five by population: all 16 guesses were small countries, the usual deep-cut picks for country prompts, because the population rule was not understood. The refit's replay reached that round's 30-point answer on try 14. points6 took a deep cut on try 1 from the exact 30-country set its fact engine built; its other six rounds played as in the refit's replay.</p>
+<p><b>Caveat:</b> the set-first rule for ranking queries in points6 was motivated by this very failure. The 545 shows that the fix works; it is not an independent test. The day's playing-position round still gets no fact query.</p>
+<h3>Games with a language model (earlier approach)</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Day <span class="tag lv">real game</span></th><th>Who guessed</th><th>Kind of play</th><th>Points</th></tr></thead>
+<tbody>
+<tr><td>157 (archive)</td><td>Chat model: 7 of 7 accepted as rare</td><td>First play</td><td>420</td></tr>
+<tr><td>158 (daily)</td><td>Chat model: 1 Krillion, 5 deep cuts, 1 rare</td><td>First play, signed in</td><td>585</td></tr>
+</tbody></table></div>
+<p class="note">On day 157 the trained local solver's guesses were mostly not accepted. Day 157 was also simulated from its answer list at 6 tries: old solver 410, points policy 355, chat model 420; those are simulations, not games. Details on <a href="#live-games">Chat-model games</a>.</p>
+<h3>Answer popularity, kept aside</h3>
+<p>After a daily game the site returns every answer players gave that day, with a count (day 159: 30 to 6,777 answers per prompt, about 1.5 million picks per prompt). On day 158 the tiers follow pick share, except the Krillions: they are picked about as often as a schooler. This is stored with the fresh games and not used for play, because reading it and replaying would be reading the answer list.</p>
+<p class="verdict"><b>Verdict:</b> the local solvers now reach the high 500s on replays and 430 on the only first play. One first play is not enough to say more.</p>
+</div></section>
+
+<!-- NOT WORKED -->
+<section id="p-not-worked" data-v="not-worked" class="band" hidden><div class="wrap">
+<h2>What did not work</h2>
+<p>Each of these was measured and dropped or switched off. Many are reasonable ideas that failed for one shared reason: the solver can add strings faster than it can judge them.</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Idea</th><th>What happened</th><th>Measured</th></tr></thead>
+<tbody>
+<tr><td>Trained retriever over the Wikipedia pool</td><td>Krillion in the top 500 for 13.1% of prompts (plain similarity 3.5%), but only about 18% of a 50-long list is accepted. With history: 44.2 points per round at 6 tries against 41.4, inside noise.</td><td>pre-fix</td></tr>
+<tr><td>Wikipedia lists and categories</td><td>36.5 points per round alone, 41.5 with history (history alone 41.4). 32 of 54 failures have no list that could answer them. A median of 18.5 seconds per prompt, over budget.</td><td>pre-fix</td></tr>
+<tr><td>Ranking objectives (lambdarank)</td><td>Better ranking measures (a deep cut or better in the top 6 for 41% of prompts against 30%), but no better play at 16 tries: 6.5% of games at 500 against 6.2% (+0.3, give or take 1.3). Pure score order ignores the chance of acceptance, which the planner needs.</td><td>pre-fix</td></tr>
+<tr><td>More vocabulary without a model that can judge unseen terms</td><td>29% of the Wikipedia list strings had never been seen in a past game; on the 70 prompts with list candidates, history plus lists scored 48.1 against 47.9 for history alone. The 6.3M-title pool holds 80.8% of Krillions, but similarity finds only 13.8% within the 10,000 nearest.</td><td>coverage honest; points pre-fix</td></tr>
+<tr><td>Isotonic recalibration of the tier model</td><td>6 to 13 points of mean game lost pooled, about 2 standard errors. It over-corrects the rows the planner actually picks.</td><td>after the fix</td></tr>
+<tr><td>Hard-row training and topic features on their own</td><td>Nothing measurable on days 101-156; the refit's gain comes from the recent-day weights. Topic features were meant for off-topic guesses ("breed of dog" answered with birds), which are rare in the development set.</td><td>after the fix</td></tr>
+<tr><td>Fact-based culling (remove candidates the facts reject)</td><td>Fired on 133 of 194 query prompts and removed 604,000 strings, 4,178 of them accepted answers. A rejected string usually names a member of the right class, and ambiguous names and a partial table turned real answers into rejects. Switched off.</td><td>after the fix</td></tr>
+<tr><td>Set-first priority for every query the engine calls exact</td><td>Cost 2.2 points of mean game (give or take 1.0) under re-planning. Only ranking queries keep it.</td><td>after the fix</td></tr>
+<tr><td>Simple source-discount rule after rejections</td><td>+3.1 points of 500+ rate before the fix, +0.0 (give or take 0.8) after. Replaced by the learned update.</td><td>after the fix</td></tr>
+</tbody></table></div>
+<p class="note">Also null: eight gate-style fixes for off-topic guesses, and every ordering change tried against the expected-points planner (pre-fix).</p>
+<p class="verdict"><b>Verdict:</b> the open lever is a way to judge strings that no past game has seen, not more strings.</p>
+</div></section>
+
+<!-- OPEN -->
+<section id="p-open" data-v="open" class="band" hidden><div class="wrap">
+<h2>Open questions</h2>
+<h3>Which history to use at play time</h3>
+<p>At play time the solver draws candidates and features from past answer lists. The current default uses every past prompt, including the answer lists of the locked test set. The alternative uses development prompts only, which matches how the models were trained but loses almost all answer lists from the newest era. Not decided.</p>
+<h3>Too few recent development prompts</h3>
+<p>The development set holds only 42 prompts from days 121-156; the locked test set holds 210 of those 252. Every recent-era number therefore has a wide error bar, and the main slice (days 101-156, 182 prompts) still leans on older days.</p>
+<h3>Answer-popularity data</h3>
+<p>After a daily game the site returns every answer players gave, with a count. Tiers track pick share, except Krillions, which are picked about as often as common answers. It is stored with the fresh games and not used for play: reading it and replaying the same day would be reading the answer list. Whether it has an honest use is open.</p>
+<h3>Soft prompts</h3>
+<p>About 14% of prompts are property, association, behaviour or synonym prompts ("something found in a bathroom", "a word that means cold"). There is no rule to apply and no fact to look up. On these a deep cut is any accepted answer outside the popular head, and the old points policy got nothing accepted on about half of the two largest kinds. They are worth about 47 points per game in total.</p>
+<h3>Pool v2 not wired in</h3>
+<p>The expanded vocabulary raises Krillion coverage from 81.9% to 87.5% but is not used by the live solver. Wiring it in needs a way to score terms that no past game has seen.</p>
+</div></section>
+
+<!-- MAP V1 (earlier approach) -->
+<section id="p-map-v1" data-v="map-v1" class="band" hidden><div class="wrap">
+<h2>Earlier pipeline: Krillion first</h2>
+<p class="verdict"><b>Earlier approach.</b> This was the plan until 20 December 2026: rank answers to find the Krillion, with a chat-model route beside it. The project has since dropped language models and plays for points; see the <a href="#map">Overview</a>. This page and the ones listed under "Earlier approaches" are kept as a record and were not updated after that date.</p>
 <figure class="fig">
 <div class="scroll">
 <svg viewBox="0 0 1090 470" role="img" aria-label="Current Krillion pipeline: the prompt feeds a trained local route (candidate pool, acceptance filter, features, tuned tree ensemble, ranked guesses) and a chat-model route (chat-model guesses typed into the game); a points policy picks six guesses for score; a planned distillation branch turns chat-model ratings into a small local model that feeds the tree.">
@@ -237,7 +662,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <a href="#points"><strong>Points policy</strong><span>adopted for score</span></a>
 <a href="#pool"><strong>Wikipedia pool</strong><span>built, not wired in</span></a>
 <a href="#live-solver"><strong>Live solver</strong><span>built, weak</span></a>
-<a href="#live-games"><strong>Live games</strong><span>2 days, 5 runs</span></a>
+<a href="#live-games"><strong>Chat-model games</strong><span>2 days, 5 runs</span></a>
 <a href="#test"><strong>Locked test</strong><span>scored once</span></a>
 </div>
 
@@ -414,6 +839,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <!-- GENERATE -->
 <section id="p-generate" data-v="generate" class="band" hidden><div class="wrap">
 <h2>Candidate generation</h2>
+<p class="verdict"><b>Earlier approach, set aside.</b> This is the language-model benchmark. Local models were tested later (Gemma 3 12B: 46.7 points per round at 6 tries, mostly lost to invalid or invented answers), and on 20 December 2026 the project stopped using language models altogether. The tier-model re-ordering below used the model from before the <a href="#leak">label leak</a> fix.</p>
 <p>A chat model wrote up to 60 candidates per prompt from the prompt text alone, best first, for 100 development prompts. Showing it Krillions and deep cuts from the four most similar past prompts is what makes the list usable; model size mostly decides how often the Krillion comes first.</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>Generator <span class="tag cv">dev, n=100</span></th><th>Accepted</th><th>Krillion in list</th><th>Krillion first</th><th>Points, 1 try</th><th>Points, 6 tries</th></tr></thead>
@@ -453,6 +879,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <tr class="hi"><td>Points policy v2: rules + safe last try</td><td>18.3</td><td>29.6</td><td>39.2</td><td>38%</td><td>3.3%</td></tr>
 </tbody></table></div>
 <p class="note">Points per round. v2 against v1 at 6 tries: +3.2, give or take 1.9; mildly optimistic because the combination was chosen on these prompts.</p>
+<p class="note"><b>Measured before the label leak was found.</b> Every offline number on this page is inflated: the tier model could read part of the answer from seven history-count features. See <a href="#leak">Label leak</a> for the honest baseline. The real-game results below are not affected.</p>
 <h3>What helped and what did not</h3>
 <div class="tw"><table class="stack">
 <thead><tr><th>Change</th><th>Effect at 6 tries</th><th>Kept</th></tr></thead>
@@ -465,7 +892,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <tr><td>Spreading guesses, on-topic estimate</td><td>-0.7 to +1.1, within noise</td><td>No</td></tr>
 </tbody></table></div>
 <p>On fresh days: 355 on Day 157 (simulated, below the old solver's 410) and 520 on Day 158 (real, better than 98% of players).</p>
-<p class="verdict"><b>Verdict:</b> adopted for score. It does not find Krillions; its weak point is off-topic candidates from history.</p>
+<p class="verdict"><b>Verdict:</b> adopted for score, and the root of the current solver: later versions added the rule engine, re-planning, the refit and the fact engine. It does not find Krillions; its weak point is off-topic candidates from history.</p>
 </div></section>
 
 <!-- POOL -->
@@ -504,7 +931,8 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 
 <!-- LIVE GAMES -->
 <section id="p-live-games" data-v="live-games" class="band" hidden><div class="wrap">
-<h2>Live games</h2>
+<h2>Chat-model live games</h2>
+<p class="verdict"><b>Earlier approach.</b> These are the first two days, when a chat model was still in use. All later real games, and the local solvers' replays, are on the <a href="#live">Live results</a> page.</p>
 <p>Two fresh days, guesses made from the prompt text only. These are single days, so they show what is possible, not a rate. Day 158 was also replayed in a signed-out browser, up to six tries per round.</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>Day <span class="tag lv">live</span></th><th>Who guessed</th><th>Result</th><th>Points</th><th>Better than</th></tr></thead>
@@ -515,8 +943,8 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 <tr><td>158, signed-out replay</td><td>Points policy</td><td>4 deep cuts, 3 rares</td><td>520</td><td>98% of players</td></tr>
 <tr><td>158, signed-out replay</td><td>Points policy v2</td><td>4 deep cuts, 3 rares, fewer tries</td><td>520</td><td>98% of players</td></tr>
 </tbody></table></div>
-<p>The Day 158 Krillion was Ubykh, for "a spoken language starting with a vowel". Day 157 simulated from its answer list at six tries: old solver 410, points policy 355, chat model 420.</p>
-<p class="verdict"><b>Verdict:</b> the chat model is the only route with a live Krillion; the local points policy now scores close to it.</p>
+<p>The Day 158 Krillion came in the sixth round. Day 157 simulated from its answer list at six tries: old solver 410, points policy 355, chat model 420.</p>
+<p class="verdict"><b>Verdict (at the time):</b> the chat model was the only route with a live Krillion; the local points policy scored close to it. The local solvers have since passed 585 on replays; see <a href="#live">Live results</a>.</p>
 </div></section>
 
 <!-- TEST -->
@@ -539,7 +967,7 @@ footer{background:var(--sea);color:#bfe0e4;font-size:14px}
 </div></section>
 </main>
 
-<footer class="band"><div class="wrap">Source: the project wiki (index, log, findings, experiment pages) and the project log of 20 Dec 2026.</div></footer>
+<footer class="band"><div class="wrap">Source: the project wiki (index, log, findings, experiment pages) and the project log up to 21 Dec 2026. Simulations are on past prompts; real games are marked "real game" or "replay".</div></footer>
 
 <script>
 {

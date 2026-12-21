@@ -1,10 +1,11 @@
 """points6 closed sets and engine re-planning data (docs/wiki/experiments/points6-facts.md, "Closed sets and engine
 re-planning"). No language model of any kind.
 
-  query_info(text, pat, terms)  is the fact query a CLOSED set (exact and complete) or OPEN? From the fact API when
-                                it says so (fact_query_info(text) -> {"closed": bool, ...}, or a closed flag on
-                                the query), else the local rule: a ranking query ("top N ... within a group":
-                                pattern b_rank or a rank filter). Closed only with CLOSED_MIN..CLOSED_MAX terms.
+  query_info(text, pat, terms)  is the fact query a CLOSED set (exact and complete) or OPEN? CLOSED_SOURCE "rank"
+                                (default): the local rule only, a ranking query ("top N ... within a group":
+                                pattern b_rank or a rank filter); the fact API's flag (fact_query_info(text) ->
+                                {"closed": bool, ...}) is recorded but not used. "api": the API flag when it gives
+                                one, else the local rule. Closed only with CLOSED_MIN..CLOSED_MAX terms.
   TierPrior                     P(common / rare / deep / Krillion | accepted) of a set member from its popularity
                                 percentile within the set and the set size (fitted on dev answer lists: less
                                 popular members sit in higher tiers; small lists are nearly all common)
@@ -38,6 +39,9 @@ CLOSED_MIN, CLOSED_MAX = 3, 300
 # Principled constants, not fitted (no dev prompt has a ranking query): P(a member is accepted | set right) covers
 # name mismatches; P(set wrong) covers parse / table errors; P(member accepted | set wrong) ~ an open-set term.
 CLOSED_M, CLOSED_PI, CLOSED_Q = 0.8, 0.1, 0.05
+# Which signal makes a query set-first: "rank" = ranking queries only (local_closed); "api" = the fact API's
+# general closed flag. The API flag was slightly harmful with adaptive play on pooled dev (points6-facts.md).
+CLOSED_SOURCE = "rank"
 N_EDGES = (8, 20, 60)  # set-size bins: <= 8, 9-20, 21-60, > 60
 U_BINS = 5
 
@@ -72,14 +76,19 @@ def local_closed(text: str, pat: str | None) -> bool:
 
 
 def query_info(text: str, pat: str | None, terms: list) -> dict:
-    """{"closed": bool, "source": "api" | "rule" | "none", "n": len(terms)}."""
+    """{"closed": bool, "source": "api" | "rule" | "none", "n": len(terms), "flag", "api_flag", "api_source"}.
+    CLOSED_SOURCE "rank": only the local rule (ranking queries) decides set-first; the API flag is recorded only.
+    "api": the API flag decides, the local rule when the API gives none (the earlier behaviour)."""
     n = len(terms)
     api = C6.facts()
-    flag, source = (None, "none") if api is None else (_api_flag(api, text), "api")
+    api_flag = None if api is None else _api_flag(api, text)
+    api_source = "api" if api_flag is not None else "none"
+    flag, source = (api_flag, api_source) if CLOSED_SOURCE == "api" else (None, "none")
     if flag is None and pat is not None:
         flag, source = local_closed(text, pat), "rule"
     closed = bool(flag) and CLOSED_MIN <= n <= CLOSED_MAX
-    return dict(closed=closed, source=source if flag is not None else "none", n=n, flag=flag)
+    return dict(closed=closed, source=source if flag is not None else "none", n=n, flag=flag,
+                api_flag=api_flag, api_source=api_source)
 
 
 # ---------------------------------------------------------------------------------------------- tier prior

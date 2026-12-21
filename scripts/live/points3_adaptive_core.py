@@ -78,10 +78,10 @@ def plan(pr: Prompt, a_now: np.ndarray, used: np.ndarray, tries_left: int, safe:
     s = min(safe, tries_left - 1)
     aa, ee = np.where(allow, a_now, 0.0), np.where(allow, e_now, 0.0)
     head = dp_seq(aa, ee, tries_left - s)
-    if s > 0:
+    if s > 0 and allow.any():  # safe tail: never a used row (none allowed -> no tail)
         hs = set(head)
         order = np.argsort(-np.where(allow, a_now, -1.0), kind="stable")
-        head = head + [j for j in order[:len(head) + s + 5].tolist() if j not in hs][:s]
+        head = head + [j for j in order[:len(head) + s + 5].tolist() if j not in hs and not used[j]][:s]
     return head
 
 

@@ -213,6 +213,11 @@ prior, set-first table, `replan.json`), `points6_replan.py` (play-time updater a
   `closed` / `closed_set` / `is_closed` / `exact` or `kind` = closed/open is read), else the local rule: the query is
   a ranking (pattern `b_rank` or a `rank` filter, "top N ... within a group"). Used only when the result has 3-300
   terms.
+- **Change (2026-12-21): set-first for ranking queries only.** With the API's general closed flag driving priority,
+  the refit on the complete v2 table showed set-first slightly harmful with adaptive play (pooled dev: mean game
+  -2.2 +/- 1.0, P500 -0.31 +/- 0.16; fixed order +0.5 +/- 0.9), so `points6_closed.CLOSED_SOURCE = "rank"` now
+  decides from the local rule only; the API flag is still recorded (`closed_api`, `closed_api_source` in the scores
+  file). `CLOSED_SOURCE = "api"` restores the earlier behaviour.
 - **Set first.** Every member (engine-only rows and history rows named by a term) gets P(accepted) = 0.8 (name
   mismatches; a constant, not fitted). Tier split given accepted: engine-only members get a prior from their
   popularity percentile within the set and the set size; history members keep their own tier-model split (c). The

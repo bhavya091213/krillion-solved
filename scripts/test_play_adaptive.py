@@ -285,6 +285,81 @@ def test_points5_adaptive_end_to_end() -> None:
     print(f"points5 next_guess: max {max(ms):.1f} ms over {len(ms)} calls")
 
 
+def test_model_warmed_before_play_and_failure_cached() -> None:
+    """Fix 1: load_adaptive loads the update model (points5: per history; points3: _booster) before any round;
+    a failed load turns adaptive off for the game (file budget kept) and is not retried."""
+    import points5_adaptive_play as AP5
+    path = OUT / "play_adaptive.warm.points5.adaptive.npz"
+    AP5.dump({"q1": points5_prep(21), "q2": {**points5_prep(22), "history": "dev"}}, path)
+    AP5._BOOSTERS.clear()
+    play._WARM_FAILED.clear()
+    t0 = time.perf_counter()
+    adaptive, tries = play.load_adaptive(path, None, None)
+    print(f"load_adaptive with model warm-up (points5): {1000 * (time.perf_counter() - t0):.0f} ms")
+    assert adaptive is not None and tries == TRIES and "dev" in AP5._BOOSTERS
+    t0 = time.perf_counter()
+    adaptive.next("q1", 0, [])
+    adaptive.next("q1", 1, [])
+    print(f"first two next() calls after warm-up: {1000 * (time.perf_counter() - t0):.1f} ms")
+    calls, real = [], AP5.booster
+
+    def broken(history):
+        calls.append(history)
+        raise OSError("simulated missing model")
+    AP5.booster = broken
+    try:
+        for _ in range(2):
+            adaptive, tries = play.load_adaptive(path, None, None)
+            assert adaptive is None and tries == TRIES
+        assert calls == ["dev"], calls  # second load used the cached failure
+        rounds, guesses, _, _ = build_case()
+        log, _, _ = run([dict(r, id=k) for r, k in zip(rounds, ("q1", "q2"))],
+                        {"q1": guesses["p4"], "q2": guesses["p4"]}, path, None)
+        assert all([t for t, _ in log[k]] == guesses["p4"] for k in ("q1", "q2")), log
+        assert play.warm_models(AP5, {"r": {"mode": "src"}}, None) is None  # src needs no model
+    finally:
+        AP5.booster = real
+        play._WARM_FAILED.clear()
+    called = []
+    real3 = AP._booster
+    AP._booster = lambda: called.append(1)
+    try:
+        assert play.warm_models(AP, {"r": {"mode": "learned"}}, None) is None and called == [1]
+        assert play.warm_models(AP, {"r": {"mode": "src"}}, None) is None and called == [1]
+        assert play.warm_models(AP, {"r": {"mode": "src"}}, "learned") is None and called == [1, 1]
+    finally:
+        AP._booster = real3
+
+
+def test_replanner_bad_answers_use_fixed_list() -> None:
+    """Fix 2: a non-string / empty / repeated answer, or None with tries left, continues with the fixed list."""
+    def shim(replies):
+        it = iter(replies)
+        return type("APshim", (), {"start_from": staticmethod(lambda prep, mode: {}),
+                                   "next_guess": staticmethod(lambda st, reply: next(it))})
+    opts = ["f-a", "f-b", "f-c"]
+    for bad, why in ((7, "not a non-empty string"), ("", "not a non-empty string"), ("g0", "repeated"),
+                     (None, "stopped with tries left")):
+        ad = play.Adaptive({"r": {}}, 5, "src", shim(["g0", bad, "never"]))
+        got = [ad.next("r", i, opts) for i in range(5)]
+        assert got == ["g0", "f-a", "f-b", "f-c", None], (bad, got)
+        assert "r" in ad.fallback, bad
+    ad = play.Adaptive({"r": {}}, 5, "src", shim(["f-a", "f-b", "f-c", None]))
+    assert [ad.next("r", i, opts) for i in range(5)] == opts + [None, None]  # nothing unused left: stop
+
+
+def test_adaptive_round_matched_by_text() -> None:
+    """Fix 7: a round id that differs from the file's is matched by normalised prompt text (optional "text" key)."""
+    ad = play.Adaptive({"p1": {"text": "Name a  FRUIT"}, "p2": {}}, TRIES, "src", AP)
+    assert ad.key({"id": "abc", "text": "name a fruit"}) == "p1"
+    assert ad.key({"id": "p2", "text": "anything"}) == "p2"
+    assert ad.key({"id": "zzz", "text": "other"}) == "zzz"  # unknown: id (-> fixed list in next())
+    path = OUT / "play_adaptive.text.adaptive.npz"
+    AP.dump({"p7": {**synthetic_prep(7), "text": "Name a fruit [x]"}}, path)
+    adaptive, _ = play.load_adaptive(path, None, None)
+    assert adaptive.key({"id": "site-id", "text": "name a fruit [x]"}) == "p7"
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     for name, fn in list(globals().items()):

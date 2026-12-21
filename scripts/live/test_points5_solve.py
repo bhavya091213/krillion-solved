@@ -109,6 +109,32 @@ def test_failure_falls_back_to_fixed() -> None:
     assert ad.next("p1", 1, opts) == "fixed-a" and "p1" in ad.fallback
 
 
+def test_plan_never_repeats_a_used_row() -> None:
+    """Fix 3: 4 rows, 8 tries, all rejected -> each row once, then the round ends (was: row 0 again and again)."""
+    import points3_adaptive_core as AC
+    pr = type("Pr", (), {"a": np.array([.4, .3, .2, .1]), "e": np.array([1., .8, .5, .2])})()
+    used, seen = np.zeros(4, bool), []
+    for t in range(8):
+        seq = AC.plan(pr, pr.a, used, 8 - t, 1, None)
+        assert not any(used[j] for j in seq), (t, seq)
+        if not seq:
+            break
+        seen.append(seq[0])
+        used[seq[0]] = True
+    assert sorted(seen) == [0, 1, 2, 3], seen
+    # end to end through points5_adaptive_play: a 4-row round with 8 tries
+    prep = {**_tiny_prep(), "tries": 8}
+    keep = [int(j) for j in prep["fixed"][:4]]
+    prep = {**prep, "Q": prep["Q"][keep], "ok": np.ones(4, bool), "mem": prep["mem"][keep], "emb": prep["emb"][keep],
+            "answers": [prep["answers"][j] for j in keep], "first": 0, "fixed": np.arange(4), "mode": "src"}
+    st = AP5.start_from(prep)
+    out, g = [], AP5.next_guess(st, None)
+    while g is not None:
+        out.append(g)
+        g = AP5.next_guess(st, "rejected")
+    assert sorted(out) == sorted(prep["answers"]), out
+
+
 def _tiny_prep() -> dict:
     rng = np.random.default_rng(0)
     n = 20

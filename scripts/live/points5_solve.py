@@ -30,7 +30,7 @@ def solve(args, prompts: list[dict]) -> int:
         t1 = time.time()
         r = scorer.score(p["text"], args.tries, args.top)
         guesses[rnd] = [r["answers"][j] for j in r["order"]]
-        preps[rnd] = {**r["adaptive"], "mode": args.adaptive or str(r["adaptive"]["mode"])}
+        preps[rnd] = {**r["adaptive"], "mode": args.adaptive or str(r["adaptive"]["mode"]), "text": p["text"]}
         Q = r["Q"]
         secs = time.time() - t1
         details.append(dict(round=rnd, text=p["text"], policy="points5", history=args.history, tries=args.tries,

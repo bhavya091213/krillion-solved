@@ -7,6 +7,7 @@ Made-up prompts only; no game, site, locked-test or fresh prompt is used.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -243,6 +244,97 @@ def test_fallback_has_no_points6_keys() -> None:
             assert "src6" not in a and "prio6" not in a, text
     finally:
         s6.use_facts, s6.em = keep
+
+
+def test_closed_api_flag_recorded_not_used() -> None:
+    """Fix 8: set-first only for ranking queries (CLOSED_SOURCE "rank"); the API's closed flag is recorded only.
+    A made-up "member of a band" query the API calls closed is NOT set-first; the ranking prompt still is."""
+    import points6_closed as CL
+    band = "Name a member of the band Queen"
+    terms = [("t%d" % i, "t%d" % i, 1.0, None, "d_relation") for i in range(4)]
+    keep = CL._api_flag, CL.CLOSED_SOURCE
+    CL._api_flag = lambda api, text: True  # the API says "closed" for any query
+    try:
+        assert CL.CLOSED_SOURCE == "rank"
+        qi = CL.query_info(band, "d_relation", terms)
+        assert not qi["closed"] and qi["api_flag"] is True and qi["api_source"] == "api", qi
+        assert CL.query_info(RANKING, C6.query_pattern(RANKING), terms * 2)["closed"], "ranking stays set-first"
+        CL.CLOSED_SOURCE = "api"  # the switch back restores the earlier behaviour
+        assert CL.query_info(band, "d_relation", terms)["closed"]
+    finally:
+        CL._api_flag, CL.CLOSED_SOURCE = keep
+    r = scorer().score(band, TRIES)
+    assert not r["facts"].get("closed", False), r["facts"]
+    print(f"band query facts: closed={r['facts'].get('closed')} api={r['facts'].get('closed_api')} "
+          f"({r['facts'].get('closed_api_source')}), pattern {r['facts']['pattern']}")
+
+
+def test_prio_plan_never_repeats_a_used_row() -> None:
+    """Fix 3: 4 rows, 8 tries, all rejected -> each row once, then no plan (was: row 0 again and again)."""
+    import points6_replan as R6
+    pr = type("Pr", (), {"a": np.array([.4, .3, .2, .1]), "e": np.array([1., .8, .5, .2])})()
+    used, seen = np.zeros(4, bool), []
+    for t in range(8):
+        seq = R6.prio_plan(pr, pr.a, used, 8 - t, None, np.array([True, False, True, False]))
+        assert not any(used[j] for j in seq), (t, seq)
+        if not seq:
+            break
+        seen.append(seq[0])
+        used[seq[0]] = True
+    assert sorted(seen) == [0, 1, 2, 3], seen
+
+
+def test_model_mismatch_refuses_facts() -> None:
+    """Fix 4: stored feature names or table shard count differing from the code / loaded index -> a reason."""
+    from points6_solve import Scorer6
+    assert C6.facts() is not None, C6.facts_error()
+    n = len(C6.facts().engine().fx.shards)
+    good = dict(names=list(C6.EngineModel.NAMES), table_shards=n)
+    assert Scorer6._model_mismatch(good) is None
+    assert "features differ" in Scorer6._model_mismatch({**good, "names": good["names"][:-1]})
+    assert "shard" in Scorer6._model_mismatch({**good, "table_shards": n + 1})
+    assert "shard" in Scorer6._model_mismatch({k: v for k, v in good.items() if k != "table_shards"})
+    meta = json.loads(C6.MODEL_PATH.read_text(encoding="utf-8"))
+    s6 = scorer()
+    why = Scorer6._model_mismatch(meta)
+    print(f"served engine model vs index: {why or 'match'}; scorer: use_facts={s6.use_facts} why={s6.why}")
+    if why is not None:  # e.g. while a refit for a new table is in flight: points6 must be points5
+        assert not s6.use_facts and s6.em is None and s6.why == why
+
+
+def test_fact_step_error_rebuilds_round_as_points5() -> None:
+    """Fix 4: any error in the per-round fact block -> exactly the points5 round, reason in facts["fallback"]."""
+    s6 = scorer()
+
+    def boom(*a, **k):
+        raise RuntimeError("simulated fact failure")
+    s6._score6 = boom
+    try:
+        a = s6.score(FACT, TRIES)
+    finally:
+        del s6._score6
+    b = Scorer.score(s6, FACT, TRIES)
+    assert a["order"] == b["order"] and a["answers"] == b["answers"] and np.allclose(a["Q"], b["Q"])
+    assert a["adaptive"]["answers"] == b["adaptive"]["answers"] and a["adaptive"]["first"] == b["adaptive"]["first"]
+    assert "simulated fact failure" in a["facts"]["fallback"] and not a["src"].any()
+
+
+def test_fact_candidates_strip_disambiguation() -> None:
+    """Fix 5: " (planet)" style suffixes leave the display string before the key; empty results are skipped."""
+    C6._loose()
+    import api
+    fx = type("FX", (), dict(labels=["Mercury (planet)", "(film)", None, "Mercury", "Paris (France) "],
+                             enwiki=[None, None, "Venus (planet)", None, None], sitelinks=np.arange(5) + 1.0))()
+    res = type("Res", (), dict(rows=np.arange(5), rank={}))()
+    keep = api._query, api.engine
+    api._query = lambda text: ({"patterns": ["pat"]}, res)
+    api.engine = lambda: type("E", (), {"fx": fx})()
+    try:
+        out = api.fact_candidates("any")
+    finally:
+        api._query, api.engine = keep
+    assert [t[0] for t in out] == ["Mercury", "Venus", "Paris"], out
+    assert all(len(t) == 5 and t[1] == api.norm_key(t[0]) for t in out)
 
 
 if __name__ == "__main__":

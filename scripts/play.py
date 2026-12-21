@@ -110,6 +110,14 @@ class Adaptive:
         self.states: dict[str, dict] = {}
         self.typed: dict[str, list[str]] = {}
         self.fallback: set[str] = set()
+        # optional "text" key (newer solve.py files): also match a round by its normalised prompt text
+        self.by_text = {normalise(str(p["text"])): rid for rid, p in preps.items() if "text" in p}
+
+    def key(self, prompt: dict) -> str:
+        """The prepared round for this prompt: by id, else by normalised text (as guesses_for), else the id."""
+        if prompt["id"] in self.preps:
+            return prompt["id"]
+        return self.by_text.get(normalise(prompt["text"]), prompt["id"])
 
     def _fixed(self, rid: str, options: list[str], why: str) -> str | None:
         if rid not in self.fallback:
@@ -133,6 +141,15 @@ class Adaptive:
                 answer = self.AP.next_guess(st, None if index == 0 else "rejected")
             except Exception as exc:  # never crash mid-game: finish the round with the fixed list
                 answer = self._fixed(rid, options, f"{type(exc).__name__}: {exc}")
+            else:
+                done = self.typed.get(rid, [])
+                if answer is None:  # re-planner gave up with tries left: keep going with the fixed list
+                    if any(o not in done for o in options):
+                        answer = self._fixed(rid, options, "re-planner stopped with tries left")
+                elif not isinstance(answer, str) or not answer:
+                    answer = self._fixed(rid, options, f"re-planner answer {answer!r} is not a non-empty string")
+                elif answer in done:
+                    answer = self._fixed(rid, options, f"re-planner repeated {answer!r}")
         if answer is not None:
             self.typed.setdefault(rid, []).append(answer)
         return answer
@@ -155,7 +172,36 @@ def load_adaptive(path: Path, tries: int | None, mode: str | None) -> tuple[Adap
         print(f"adaptive file {path} not usable ({type(exc).__name__}: {exc}); playing the fixed guesses", flush=True)
         return None, tries
     tries = file_tries if tries is None else tries
+    why = warm_models(AP, preps, mode)
+    if why is not None:  # the file's try budget still applies to the fixed lists
+        print(f"adaptive off for the whole game ({why}); playing the fixed guesses", flush=True)
+        return None, tries
     return Adaptive(preps, tries, mode, AP), tries
+
+
+_WARM_FAILED: dict[str, str] = {}  # module name -> reason a model load failed (never retried in this process)
+
+
+def warm_models(AP, preps: dict, mode: str | None) -> str | None:
+    """Load the update model(s) the rounds' modes need now, before the browser opens (a first load inside a timed
+    round took 25 s). None when ready (or no model needed), else why not; a failure is cached per module."""
+    if not any((mode or str(p.get("mode", "src"))) == "learned" for p in preps.values()):
+        return None  # same mode rule as Adaptive.next: only "learned" needs a model
+    name = getattr(AP, "__name__", "adaptive")
+    if name in _WARM_FAILED:
+        return _WARM_FAILED[name]
+    t0 = time.perf_counter()
+    try:
+        if hasattr(AP, "booster"):  # points5 / points6 files: one model per history
+            for history in sorted({str(p.get("history", "all")) for p in preps.values()}):
+                AP.booster(history)
+        else:
+            AP._booster()  # points3 files
+    except Exception as exc:
+        _WARM_FAILED[name] = f"update model not loadable: {type(exc).__name__}: {exc}"
+        return _WARM_FAILED[name]
+    print(f"adaptive: update model ready in {1000 * (time.perf_counter() - t0):.0f} ms", flush=True)
+    return None
 
 
 def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: int,
@@ -176,7 +222,7 @@ def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: i
                 options = guesses_for(prompt, guesses)
                 index = used.get(prompt["id"], 0)
                 if adaptive is not None:  # reaching here again in the same round: the last guess was rejected
-                    answer = adaptive.next(prompt["id"], index, options)
+                    answer = adaptive.next(adaptive.key(prompt), index, options)
                 else:
                     answer = options[index] if index < min(tries, len(options)) else None
                 if answer is not None:

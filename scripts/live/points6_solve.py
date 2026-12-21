@@ -49,6 +49,7 @@ class Scorer6(Scorer):
         if not use_facts:
             self.why = "facts disabled"
             return
+        meta: dict = {}
         try:
             self.em = C6.EngineModel.load(model_path)
             meta = json.loads(model_path.read_text(encoding="utf-8"))
@@ -60,6 +61,11 @@ class Scorer6(Scorer):
             self.why = f"fact index unavailable ({C6.facts_error()})"
             self.em = None
         self.use_facts = C6.facts() is not None
+        if self.use_facts and self.em is not None:
+            bad = self._model_mismatch(meta)
+            if bad is not None:  # a model fit on other features or another table: no facts at all (= points5)
+                self.why, self.em, self.use_facts = bad, None, False
+                LOG.warning("%s; points6 = points5", self.why)
         self.rp = None  # engine re-planning multipliers + closed-set tier prior (optional; absent = old points6)
         if self.use_facts:
             try:
@@ -67,12 +73,39 @@ class Scorer6(Scorer):
             except Exception as e:  # noqa: BLE001
                 LOG.warning("replan model unavailable (%s: %s); engine re-planning as points5", type(e).__name__, e)
 
+    @staticmethod
+    def _model_mismatch(meta: dict) -> str | None:
+        """Why the engine model does not fit this code / fact index (None when it does). The model records its
+        feature names (EngineModel.fit) and the fact table's shard count (points6_eval.py fit: table_shards)."""
+        names = list(meta.get("names") or [])
+        if names != list(C6.EngineModel.NAMES):
+            return f"engine model features differ from the code ({len(names)} stored, {len(C6.EngineModel.NAMES)} now)"
+        try:
+            shards = len(C6.facts().engine().fx.shards)
+        except Exception as e:  # noqa: BLE001
+            return f"fact index shard count unknown ({type(e).__name__}: {e})"
+        if meta.get("table_shards") != shards:
+            return (f"engine model fit on a {meta.get('table_shards')}-shard fact table, the loaded index has "
+                    f"{shards} shards")
+        return None
+
     def warm(self) -> None:
         super().warm()
         if self._prefetch is not None:
             self._prefetch.join()
 
     def score(self, text: str, tries: int = 16, top: int = 0) -> dict:
+        """_score6; any error there rebuilds the round exactly as points5 (reason in facts["fallback"])."""
+        try:
+            return self._score6(text, tries, top)
+        except Exception as e:  # noqa: BLE001 (points6 must fall back to points5)
+            why = f"fact step failed ({type(e).__name__}: {e})"
+            LOG.warning("%s; this round = points5", why)
+            r = Scorer.score(self, text, tries, top)
+            return {**r, "src": np.zeros(len(r["answers"]), np.int8),
+                    "facts": dict(pattern=None, n_fact_fail=0, n_terms=0, fallback=why)}
+
+    def _score6(self, text: str, tries: int = 16, top: int = 0) -> dict:
         fh = self.fh
         q = self.embed(text)
         pool = fh.pool_top(q[None], K.N_POOL, [np.zeros(0, np.int64)])[0]
@@ -95,7 +128,8 @@ class Scorer6(Scorer):
         ext = None
         if terms and self.rp is not None:
             qi = CL.query_info(text, pat, terms)
-            info.update(closed=qi["closed"], closed_source=qi["source"])
+            info.update(closed=qi["closed"], closed_source=qi["source"], closed_api=qi["api_flag"],
+                        closed_api_source=qi["api_source"])
             if qi["closed"] and self.rp.prior is not None:
                 m = CL.apply_closed(m, r, terms, self.rp.prior, text, tries, float(self.rp.closed[0]))
             ext = dict(mult=self.rp.mult(pat), closed=self.rp.closed)
@@ -127,7 +161,7 @@ def solve(args, prompts: list[dict]) -> int:
         t1 = time.time()
         r = scorer.score(p["text"], args.tries, args.top)
         guesses[rnd] = [r["answers"][j] for j in r["order"]]
-        preps[rnd] = {**r["adaptive"], "mode": args.adaptive or str(r["adaptive"]["mode"])}
+        preps[rnd] = {**r["adaptive"], "mode": args.adaptive or str(r["adaptive"]["mode"]), "text": p["text"]}
         Q = r["Q"]
         secs = time.time() - t1
         details.append(dict(round=rnd, text=p["text"], policy="points6", history=args.history, tries=args.tries,

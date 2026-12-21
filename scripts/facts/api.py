@@ -19,6 +19,7 @@ well under a few seconds. Set FX_MAX_SHARDS to load only part of the table (test
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -32,6 +33,7 @@ from fx_index import FX, norm_key  # noqa: E402
 from fx_parse import parse_fact  # noqa: E402
 
 _ENGINE: Engine | None = None
+_DISAMBIG = re.compile(r"\s*\([^()]*\)\s*$")  # trailing " (planet)" style disambiguation suffix
 
 
 def engine() -> Engine:
@@ -57,7 +59,7 @@ def fact_candidates(text: str, max_terms: int = 5000, views: dict[str, float] | 
         return []
     fx, out, seen = engine().fx, [], set()
     for r in res.rows[:max_terms]:
-        disp = fx.labels[r] or fx.enwiki[r]
+        disp = _DISAMBIG.sub("", fx.labels[r] or fx.enwiki[r] or "").strip()  # "Mercury (planet)" -> "Mercury"
         if not disp:
             continue
         k = norm_key(disp)

@@ -47,13 +47,14 @@ def main() -> int:
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
     ap.add_argument("--adaptive", default=None, choices=["src", "learned", "fixed"],
-                    help="points3 / points5: also write <out stem>.adaptive.npz for play.py --adaptive (re-plan after "
-                         "each rejection, points3_adaptive_play.py); the guesses file stays the fixed fallback")
+                    help="points3 / points5 / points6: also write <out stem>.adaptive.npz for play.py --adaptive "
+                         "(re-plan after each rejection, points3_adaptive_play.py); the guesses file stays the "
+                         "fixed fallback")
     ap.add_argument("--history", default="all", choices=["all", "dev"],
                     help="points5 only: history pack (all = every prompt's answer list, dev = dev prompts only)")
     args = ap.parse_args()
     if args.adaptive and args.policy not in ("points3", "points5", "points6"):
-        ap.error("--adaptive needs --policy points3 or points5")
+        ap.error("--adaptive needs --policy points3, points5 or points6")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         prompts = json.loads(args.prompts.read_text(encoding="utf-8"))
@@ -114,7 +115,8 @@ def solve_points(args, prompts, solver, out) -> int:
         guesses[rnd] = [r["answers"][j] for j in r["order"]]
         if args.adaptive:
             import points3_adaptive_play as AP
-            preps[rnd] = {**AP.prepare(r, solver.pack, solver.emb, args.tries), "mode": args.adaptive}
+            preps[rnd] = {**AP.prepare(r, solver.pack, solver.emb, args.tries), "mode": args.adaptive,
+                          "text": p["text"]}
         details.append(dict(round=rnd, text=p["text"], policy=args.policy, utility=args.utility, tries=args.tries,
                             expected_points=round(r["expected"], 2), n_candidates=len(r["answers"]),
                             guesses=[dict(rank=k + 1, answer=r["answers"][j],

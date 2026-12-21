@@ -84,10 +84,10 @@ def prio_plan(pr, a_now: np.ndarray, used: np.ndarray, tries_left: int, rule_kee
         rest[list(hs)] = False
         head = head + [j for j in AC.dp_seq(np.where(rest, a_now, 0.0), np.where(rest, e_now, 0.0),
                                             slots - len(head)) if j not in hs]
-    if s > 0:
+    if s > 0 and allow.any():  # safe tail: never a used row (none allowed -> no tail)
         hs = set(head)
         order = np.argsort(-np.where(allow, a_now, -1.0), kind="stable")
-        head = head + [j for j in order[:len(head) + s + 5].tolist() if j not in hs][:s]
+        head = head + [j for j in order[:len(head) + s + 5].tolist() if j not in hs and not used[j]][:s]
     return head
 
 

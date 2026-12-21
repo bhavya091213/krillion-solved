@@ -232,3 +232,13 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   and on 24 hand-picked set-like dev prompts the effect is within noise (+5.4 +/- 4.6 fixed,
   -5.8 +/- 4.9 adaptive). Engine terms after a rejection now keep about 0.5x (was 0.16x);
   play results unchanged within noise.
+- Wikidata download complete (157,851,532,969 bytes); v2 table complete (211 shards). Fact engine
+  rebuilt on it with new patterns: a query for 221 of 1,274 dev prompts, 211 resolved (was 194 /
+  174). points6 refitted on v2, fold-honest, 16 tries, adaptive, pooled dev: P(>=500) 5.3% ->
+  7.8% (+2.5 +/- 0.5), mean game 346 -> 367 (+21 +/- 3), empty rounds 23.3% -> 21.0%; days
+  101-156: 14.2% -> 15.0% (within noise). Set-first priority restricted to ranking queries
+  (with the API's general closed flag it cost -2.2 +/- 1.0 mean game under adaptive play).
+- Code review of the live path: the update model was imported inside the first timed round
+  (up to 25 s); now loaded before the browser opens. Also fixed: repeated guesses when rows run
+  out, no points5 fallback around the fact step, disambiguation suffixes in typed strings,
+  engine model / table mismatch check, adaptive rounds matched by prompt text as well as id.

@@ -33,8 +33,28 @@ from cov_common import norm_key, plural_variants  # noqa: E402
 pa.set_cpu_count(3)
 pa.set_io_thread_count(3)
 
-TABLE_DIR = Path(os.environ.get("WD_TABLE_DIR", r"D:\Data\krillion-solved\wikidata\table"))
-CACHE_DIR = Path(os.environ.get("FX_CACHE_DIR", r"D:\Data\krillion-solved\wikidata\cache\facts"))
+_WD_ROOT = Path(r"D:\Data\krillion-solved\wikidata")
+
+
+def _v2_ready(root: Path = _WD_ROOT) -> bool:
+    """True only for a COMPLETE v2 slim index: table_v2/progress.json says done, its shard count equals its
+    part-*.parquet file count, and cache/facts_v2/slim/n<shards:05d> (fx_slim.slim_dir) holds that many shards."""
+    try:
+        prog = json.loads((root / "table_v2" / "progress.json").read_text(encoding="utf-8"))
+        n = len(prog["shards"]) if isinstance(prog["shards"], list) else int(prog["shards"])
+        if prog.get("done") is not True or n <= 0 or len(list((root / "table_v2").glob("part-*.parquet"))) != n:
+            return False
+        slim = root / "cache" / "facts_v2" / "slim" / f"n{n:05d}"
+        meta = json.loads((slim / "meta.json").read_text(encoding="utf-8"))
+        return len(meta["shards"]) == n
+    except Exception:  # noqa: BLE001 (missing or partial files: not ready, use v1)
+        return False
+
+
+# The complete v2 table and its cache are the default once they exist; v1 is the fallback.
+_V2_READY = _v2_ready()
+TABLE_DIR = Path(os.environ.get("WD_TABLE_DIR", str(_WD_ROOT / ("table_v2" if _V2_READY else "table"))))
+CACHE_DIR = Path(os.environ.get("FX_CACHE_DIR", str(_WD_ROOT / "cache" / ("facts_v2" if _V2_READY else "facts"))))
 
 LIST_PROPS = ["P31", "P279", "P361", "P17", "P30", "P131", "P495", "P27", "P106", "P641", "P413", "P54",
               "P118", "P463", "P166", "P175", "P161", "P57", "P50", "P86", "P170", "P178", "P123", "P136",

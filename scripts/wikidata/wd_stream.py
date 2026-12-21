@@ -28,6 +28,83 @@ class StreamState:
     started: float = field(default_factory=time.time)
 
 
+def parse_patch(spec: str) -> tuple[int, str]:
+    """'<start offset>:<path>' -> (start, path). The offset may contain '_' or ',' separators."""
+    off, sep, path = spec.partition(":")
+    if not sep or not path:
+        raise ValueError(f"--patch expects <start offset>:<path>, got {spec!r}")
+    return int(off.replace("_", "").replace(",", "")), path
+
+
+class OverlayFile:
+    """Read-only view of the raw file in which byte ranges are replaced by patch files.
+
+    patches: [(start offset, path)]; patch i covers [start, start + size of the patch file). The raw file
+    and the patch files are opened read-only; nothing is written. Supports the seek / read / size calls
+    the streamer uses."""
+
+    def __init__(self, raw_path, patches: list[tuple[int, str]]):
+        self.raw = open(raw_path, "rb")
+        self.patches = []
+        for start, path in sorted(patches):
+            fh = open(path, "rb")
+            size = os.fstat(fh.fileno()).st_size
+            if size == 0:
+                raise ValueError(f"empty patch file {path}")
+            if self.patches and start < self.patches[-1][1]:
+                raise ValueError(f"patch {path} overlaps the previous patch")
+            self.patches.append((start, start + size, fh))
+        self.pos = 0
+
+    def seek(self, off: int) -> None:
+        self.pos = off
+
+    def tell(self) -> int:
+        return self.pos
+
+    def size(self) -> int:
+        return os.fstat(self.raw.fileno()).st_size
+
+    def read(self, n: int) -> bytes:
+        out = []
+        end = self.pos + n
+        while self.pos < end:
+            patch = next(((s, e, fh) for s, e, fh in self.patches if s <= self.pos < e), None)
+            if patch is not None:
+                s, e, fh = patch
+                fh.seek(self.pos - s)
+                data = fh.read(min(end, e) - self.pos)
+            else:
+                nxt = min((s for s, _, _ in self.patches if s > self.pos), default=end)
+                self.raw.seek(self.pos)
+                data = self.raw.read(min(end, nxt) - self.pos)
+            if not data:
+                break
+            out.append(data)
+            self.pos += len(data)
+        return b"".join(out)
+
+    def close(self) -> None:
+        self.raw.close()
+        for _, _, fh in self.patches:
+            fh.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def open_source(path, patches: list[tuple[int, str]] | None = None):
+    """The raw file (plain read-only handle) or an OverlayFile when patches are given."""
+    return OverlayFile(path, patches) if patches else open(path, "rb")
+
+
+def source_size(fh) -> int:
+    return fh.size() if isinstance(fh, OverlayFile) else os.fstat(fh.fileno()).st_size
+
+
 def _valid_member(fh, off: int) -> bool:
     fh.seek(off)
     probe = fh.read(1 << 20)
@@ -72,13 +149,14 @@ def _nth_newline(buf: bytes, n: int) -> int:
 
 def iter_blobs(path, final_size: int, skip_lines: int, batch_bytes: int, follow: bool,
                state: StreamState, poll_s: float = 30.0, log=print, start_offset: int = 0,
-               start_lines: int = 0):
+               start_lines: int = 0, patches: list[tuple[int, str]] | None = None):
     """Yield (start_line, blob) for complete lines after the first skip_lines lines.
 
     In follow mode, yields IDLE (a str) each time it waits for the file to grow.
     start_offset / start_lines: resume from a checkpoint (first byte of a gzip member that begins at a
     line start, and the number of dump lines before it). Each such member start seen is appended to
-    state.checkpoints as (offset, lines_before)."""
+    state.checkpoints as (offset, lines_before).
+    patches: [(start offset, patch file)] byte ranges read from the patch files instead of the raw file."""
     dec = zlib.decompressobj(31)
     pending = b""
     pieces: list[bytes] = []
@@ -90,14 +168,14 @@ def iter_blobs(path, final_size: int, skip_lines: int, batch_bytes: int, follow:
             n = pending.count(b"\n") + sum(p.count(b"\n") for p in pieces) + sum(o.count(b"\n") for o in out)
             state.checkpoints.append((off, state.lines_seen + n))
 
-    with open(path, "rb") as fh:
+    with open_source(path, patches) as fh:
         fh.seek(start_offset)
         state.compressed_read = start_offset
         state.lines_seen = start_lines
         while True:
             chunk = fh.read(READ_SIZE)
             if not chunk:
-                size = os.fstat(fh.fileno()).st_size
+                size = source_size(fh)
                 if state.compressed_read >= final_size and dec.eof and not dec.unused_data:
                     state.finished = True
                     break

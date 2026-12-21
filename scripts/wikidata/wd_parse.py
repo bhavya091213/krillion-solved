@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import orjson
 
-from wd_schema import (AUX_PROPS, DESC_LEN, ITEM_PROPS, MAX_VALUES, QUANTITY_PROPS, TEXT_PROPS,
+from wd_schema import (AUX_PROPS, DESC_LEN, ITEM_PROPS, MAX_VALUES, MAX_VALUES_BY_PROP, QUANTITY_PROPS, TEXT_PROPS,
                        TIME_PROPS, UNIT_TABLE, arrow_schema, aux_columns, main_columns)
 
 _ENTITY_URI = "http://www.wikidata.org/entity/Q"
@@ -27,7 +27,7 @@ def _dv(stmt: dict):
     return (snak.get("datavalue") or {}).get("value")
 
 
-def _item_values(stmts: list) -> list[int] | None:
+def _item_values(stmts: list, cap: int = MAX_VALUES) -> list[int] | None:
     out: list[int] = []
     seen = set()
     for s in _rank_sorted(stmts):
@@ -44,7 +44,7 @@ def _item_values(stmts: list) -> list[int] | None:
             continue
         seen.add(n)
         out.append(n)
-        if len(out) >= MAX_VALUES:
+        if len(out) >= cap:
             break
     return out or None
 
@@ -174,7 +174,8 @@ def parse_entity(ent: dict):
     desc = _lang_value(ent.get("descriptions") or {}, "en", "mul")
     row = [q, label if label is not None else enwiki, _aliases(ent.get("aliases") or {}),
            desc[:DESC_LEN] if desc else None, enwiki, min(len(sitelinks), 65535)]
-    row += [_item_values(claims[p]) if p in claims else None for p in ITEM_PROPS]
+    row += [_item_values(claims[p], MAX_VALUES_BY_PROP.get(p, MAX_VALUES)) if p in claims else None
+            for p in ITEM_PROPS]
     row += [_quantity(p, claims[p]) if p in claims else None for p in QUANTITY_PROPS]
     row += [_time(claims[p]) if p in claims else None for p in TIME_PROPS]
     row += [_texts(claims[p]) if p in claims else None for p in TEXT_PROPS]

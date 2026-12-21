@@ -19,19 +19,21 @@ import pyarrow.parquet as pq
 from cov_common import norm_key
 
 
-def shard_keys(table_dir: Path, name: str) -> pa.Table:
+def shard_keys(table_dir: Path, name: str, text_cols: tuple[str, ...] = ()) -> pa.Table:
+    """Keys of one shard; text_cols (list<string> columns such as P1843 common names) are indexed too."""
     kdir = Path(table_dir) / "keys"
     src = Path(table_dir) / f"{name}.parquet"
     dst = kdir / f"keys-{name.split('-')[1]}.parquet"
     if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
         return pq.read_table(dst)
-    t = pq.read_table(src, columns=["qid", "label", "aliases", "enwiki"]).to_pydict()
+    t = pq.read_table(src, columns=["qid", "label", "aliases", "enwiki", *text_cols]).to_pydict()
+    extra = list(zip(*(t[c] for c in text_cols))) if text_cols else [()] * len(t["qid"])
     ks: list[str] = []
     qs: list[int] = []
     cache: dict[str, str] = {}
-    for q, lab, als, ew in zip(t["qid"], t["label"], t["aliases"], t["enwiki"]):
+    for q, lab, als, ew, ex in zip(t["qid"], t["label"], t["aliases"], t["enwiki"], extra):
         seen = set()
-        for s in (lab, ew, *(als or ())):
+        for s in (lab, ew, *(als or ()), *(v for vs in ex for v in (vs or ()))):
             if not s:
                 continue
             k = cache.get(s)
@@ -51,8 +53,8 @@ def shard_keys(table_dir: Path, name: str) -> pa.Table:
     return out
 
 
-def load_keys(table_dir: Path, names: list[str]) -> pa.Table:
-    return pa.concat_tables([shard_keys(table_dir, n) for n in names])
+def load_keys(table_dir: Path, names: list[str], text_cols: tuple[str, ...] = ()) -> pa.Table:
+    return pa.concat_tables([shard_keys(table_dir, n, text_cols) for n in names])
 
 
 def lookup(keys: pa.Table, wanted: list[str]) -> dict[str, list[int]]:

@@ -8,11 +8,17 @@
     wd.find_class("dog breed")           # [(qid, label, n_instances), ...]
 
 QIDs are plain ints (Q42 -> 42). Rows are positions in the loaded table; wd.qid[row] gives the QID.
+
+Which table: WD.load(table_dir) takes "v1" / "table", "v2" / "table_v2" or a folder path. Without it the
+environment variable WD_TABLE (same values) decides, then WD_TABLE_DIR (a folder); otherwise the v2 table
+when its progress.json says done, else the v1 table. On a v2 table the name keys also cover English P1843
+common names.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -27,9 +33,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments" / "co
 
 from cov_common import norm_key, plural_variants  # noqa: E402
 from wd_keys import load_keys, lookup, qids_to_rows  # noqa: E402
-from wd_schema import TABLE_DIR  # noqa: E402
+from wd_schema import KEY_TEXT_PROPS_V2, SCHEMA_DIRS, TABLE_DIR  # noqa: E402
 
 BASE_COLUMNS = ["qid", "label", "aliases", "enwiki", "n_sitelinks", "desc"]
+_TABLE_NAMES = {"v1": "v1", "table": "v1", "v2": "v2", "table_v2": "v2"}
+
+
+def _progress(table_dir: Path) -> dict:
+    p = Path(table_dir) / "progress.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def resolve_table_dir(table: str | Path | None = None) -> Path:
+    """Folder of the table to load: explicit argument, else WD_TABLE, else WD_TABLE_DIR, else v2 when its
+    progress.json says done, else v1."""
+    if table is None:
+        table = os.environ.get("WD_TABLE") or None
+    if table is None and os.environ.get("WD_TABLE_DIR"):
+        return Path(os.environ["WD_TABLE_DIR"])
+    if table is None:
+        return SCHEMA_DIRS["v2"] if _progress(SCHEMA_DIRS["v2"]).get("done") else SCHEMA_DIRS["v1"]
+    name = _TABLE_NAMES.get(str(table).lower())
+    return SCHEMA_DIRS[name] if name else Path(table)
 
 
 def _flat(col: pa.ChunkedArray) -> tuple[np.ndarray, np.ndarray]:
@@ -51,6 +76,8 @@ class WD:
         self._flat_cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._keys: pa.Table | None = None
         self.table_dir: Path = TABLE_DIR
+        self.schema = "v1"
+        self.key_text_cols: tuple[str, ...] = ()
         self.shards: list[str] = []
         self.filtered = False
         self._children: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
@@ -59,11 +86,13 @@ class WD:
 
     # ---------------------------------------------------------------- loading
     @classmethod
-    def load(cls, table_dir: Path = TABLE_DIR, props: list[str] | None = None, max_shards: int | None = None,
-             min_sitelinks: int = 0) -> "WD":
-        """Load committed shards. props limits the property columns (base columns always load);
+    def load(cls, table_dir: str | Path | None = None, props: list[str] | None = None,
+             max_shards: int | None = None, min_sitelinks: int = 0) -> "WD":
+        """Load committed shards of the table chosen by resolve_table_dir(table_dir). props limits the
+        property columns (base columns always load);
         min_sitelinks > 0 drops items with fewer sitelinks (saves memory on the full dump, but drops
         sitelink-less classes from the P279 tree and sitelink-less answers from by_label)."""
+        table_dir = resolve_table_dir(table_dir)
         prog = json.loads((Path(table_dir) / "progress.json").read_text(encoding="utf-8"))
         shards = [s["name"] for s in prog["shards"]][:max_shards]
         cols = None if props is None else BASE_COLUMNS + [p for p in props if p not in BASE_COLUMNS]
@@ -72,6 +101,8 @@ class WD:
         auxs = [pq.read_table(Path(table_dir) / f"aux-{n.split('-')[1]}.parquet") for n in shards]
         wd = cls(pa.concat_tables(parts), pa.concat_tables(auxs))
         wd.table_dir, wd.shards, wd.filtered = Path(table_dir), shards, min_sitelinks > 0
+        wd.schema = prog.get("schema", "v1")
+        wd.key_text_cols = tuple(KEY_TEXT_PROPS_V2) if wd.schema == "v2" else ()
         return wd
 
     # ---------------------------------------------------------------- basics
@@ -99,7 +130,7 @@ class WD:
     def keys(self) -> pa.Table:
         """(key, qid) table of normalised label / alias / enwiki keys (cached per shard on disk)."""
         if self._keys is None:
-            k = load_keys(self.table_dir, self.shards)
+            k = load_keys(self.table_dir, self.shards, self.key_text_cols)
             if self.filtered:
                 k = k.filter(pc.is_in(k["qid"], value_set=self.t["qid"].combine_chunks()))
             self._keys = k
@@ -116,12 +147,14 @@ class WD:
         return qids_to_rows(self._sorted, self._order, qids)
 
     def row_keys(self, rows) -> set[str]:
-        """Normalised label / alias / enwiki keys of the given rows."""
+        """Normalised label / alias / enwiki keys (and v2 key text columns, if loaded) of the given rows."""
         keys: set[str] = set()
         rows = np.asarray(rows, dtype=np.int64)
-        sub = self.t.select(["aliases", "enwiki"]).take(pa.array(rows)).to_pydict()
-        for r, ew, al in zip(rows.tolist(), sub["enwiki"], sub["aliases"]):
-            for s in [self.labels[r], ew, *(al or ())]:
+        extra = [c for c in self.key_text_cols if c in self.t.column_names]
+        sub = self.t.select(["aliases", "enwiki", *extra]).take(pa.array(rows)).to_pydict()
+        ex = list(zip(*(sub[c] for c in extra))) if extra else [()] * len(rows)
+        for r, ew, al, xs in zip(rows.tolist(), sub["enwiki"], sub["aliases"], ex):
+            for s in [self.labels[r], ew, *(al or ()), *(v for vs in xs for v in (vs or ()))]:
                 if s:
                     keys.add(norm_key(s))
         keys.discard("")

@@ -205,3 +205,16 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   popular first 80%, 57.1; on the model's 43 empty rounds the engine gets 79% accepted, 55.5
   points. Bare class queries do worse than the model (filter use only). Memory 13-15 GB is too
   high to sit beside the solver. A v2 property list is recommended in the page.
+- points5 wired into solve.py / play.py (`--policy points5`, `--history {all,dev}`, learned
+  adaptive update, rule-first cull: rule prompts 73.2 -> 80.1 points per round at 16 tries).
+- Day 159 replayed signed out with points5 (all history, adaptive, 16 tries): 490, better than
+  98% (points3 adaptive on the same day: 430, 91%). Three deep cuts on tries 1, 5 and 2, a
+  fourth on try 5 in the playing-position round (30 points before), two rares, and the country
+  population round ended on a 30-point answer at try 14 (nothing accepted before). Not a first
+  play of the day, but the model and its settings were fixed without reference to this day.
+- The site serves `/api/answer-popularity` after a daily game is completed: for each prompt,
+  every answer players have given that day with a count (day 159: 30 to 6,777 answers per
+  prompt, about 1.5 million picks per prompt). It is in every saved daily replies file. On day
+  158, tiers follow pick share (median share: plankton 1.4%, schooler 0.5%, rare 0.03%, deep cut
+  0.0002%), except Krillions, which sit at 0.8%, as popular as a schooler. Kept with the fresh
+  games only; not used for play (reading it and replaying would be reading the answer list).

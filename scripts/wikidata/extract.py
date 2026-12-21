@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -21,10 +22,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+
+def _preset_schema(argv: list[str]) -> None:
+    """--schema must be known before wd_schema is imported (the spawned parser workers inherit WD_SCHEMA)."""
+    for i, a in enumerate(argv):
+        if a == "--schema" and i + 1 < len(argv):
+            os.environ["WD_SCHEMA"] = argv[i + 1]
+        elif a.startswith("--schema="):
+            os.environ["WD_SCHEMA"] = a.split("=", 1)[1]
+
+
+if __name__ == "__main__":
+    _preset_schema(sys.argv[1:])
+
 from wd_parse import parse_batch  # noqa: E402
-from wd_schema import FINAL_SIZE, LOG_DIR, RAW, SHARD_ROWS  # noqa: E402
+from wd_schema import FINAL_SIZE, LOG_DIR, RAW, SCHEMA, SHARD_ROWS, TABLE_DIR  # noqa: E402
 from wd_shards import ShardBuilder, load_progress, save_progress  # noqa: E402
-from wd_stream import IDLE, StreamState, iter_blobs  # noqa: E402
+from wd_stream import IDLE, StreamState, iter_blobs, parse_patch  # noqa: E402
 
 IDLE_FLUSH_ROWS = 100_000
 IDLE_FLUSH_S = 600
@@ -68,11 +82,25 @@ class Stats:
 
 def run(args) -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log = make_logger(Path(args.log) if args.log else LOG_DIR / "extract.log")
+    default_log = "extract.log" if SCHEMA == "v1" else f"extract_{SCHEMA}.log"
+    log = make_logger(Path(args.log) if args.log else LOG_DIR / default_log)
     prog = load_progress()
     if prog.get("done"):
         log("progress.json says the dump is fully extracted; nothing to do")
         return 0
+    if prog.get("schema", "v1") != SCHEMA and (prog["shards"] or prog["lines_done"]):
+        log(f"{TABLE_DIR} holds schema {prog.get('schema', 'v1')}, not {SCHEMA}; refusing to mix")
+        return 2
+    prog["schema"] = SCHEMA
+    patches = [parse_patch(s) for s in args.patch]
+    if not patches and prog.get("patches"):
+        patches = [(int(o), p) for o, p in prog["patches"]]
+        log(f"reusing the patch overlay recorded in progress.json: {patches}")
+    for off, p in patches:
+        if not Path(p).is_file():
+            log(f"patch file missing: {p}")
+            return 2
+    prog["patches"] = [[o, p] for o, p in patches]
     state = StreamState()
     stats = Stats(state, prog)
     builder = ShardBuilder(prog)
@@ -80,7 +108,8 @@ def run(args) -> int:
     known = {int(o): int(n) for o, n in prog.get("checkpoints", [])}
     start_off, start_lines = max(((o, n) for o, n in known.items() if n <= skip), key=lambda c: c[1], default=(0, 0))
     log(f"start: skip {skip:,} lines (seek to checkpoint offset {start_off:,} = line {start_lines:,}), "
-        f"{len(prog['shards'])} shards already written, follow={args.follow}, workers={args.workers}")
+        f"{len(prog['shards'])} shards already written, follow={args.follow}, workers={args.workers}, "
+        f"schema={SCHEMA}, table={TABLE_DIR}, patches={patches}")
     inflight: collections.deque = collections.deque()
     last_log = time.time()
     busy_mark, bytes_mark = time.time(), start_off
@@ -106,7 +135,7 @@ def run(args) -> int:
 
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         for item in iter_blobs(RAW, FINAL_SIZE, skip, args.batch_mb << 20, args.follow, state, args.poll, log,
-                               start_offset=start_off, start_lines=start_lines):
+                               start_offset=start_off, start_lines=start_lines, patches=patches):
             if item == IDLE:
                 stats.busy_s += time.time() - busy_mark
                 stats.busy_bytes += state.compressed_read - bytes_mark
@@ -160,7 +189,12 @@ def main() -> int:
     ap.add_argument("--poll", type=float, default=30.0, help="seconds between size checks in follow mode")
     ap.add_argument("--log-every", type=float, default=60.0)
     ap.add_argument("--limit-lines", type=int, default=0, help="stop after this many new lines (testing)")
-    ap.add_argument("--log", default="", help="log file (default logs/extract.log)")
+    ap.add_argument("--log", default="", help="log file (default logs/extract.log, logs/extract_v2.log for v2)")
+    ap.add_argument("--schema", choices=["v1", "v2"], default="v1",
+                    help="schema version (v1 -> table/, v2 -> table_v2/); read before the imports")
+    ap.add_argument("--patch", action="append", default=[], metavar="OFFSET:PATH",
+                    help="read the bytes from OFFSET for the size of PATH from PATH instead of the raw file "
+                         "(repeatable; recorded in progress.json and reused on restart)")
     return run(ap.parse_args())
 
 

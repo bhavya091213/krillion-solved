@@ -191,3 +191,10 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   47,543,222,272-47,610,315,263). The range was re-fetched to a separate patch file and
   decompresses cleanly; the raw file is to be patched once the download completes, before the
   schema v2 extraction.
+- [refit-points5](experiments/refit-points5.md): honest refit judged by era. Dev has only 42
+  prompts from days 121-156 (the locked test holds 210 of the 252). Primary metric from here on:
+  archive days 101-156 (182 dev prompts), fold-honest, 16 tries. Reference there: 5.7% of games
+  reach 500, mean 352. Chosen model `hardera` (topic features, hard rows, recent-day weights):
+  9.6%, 374 (+3.9 +/- 2.7); pooled unchanged. With the learned adaptive update: 12.6%, 401.
+  Recalibration over-corrects and is not used. Serving models saved in data/models/points5
+  (dev-only history). Open decision: play-time history from dev only, or from all prompts.

@@ -118,6 +118,133 @@ def test_replanning_never_repeats_and_play_loads() -> None:
             assert rid not in ad.fallback and len(set(typed)) == TRIES, rid
 
 
+# ---------------------------------------------------------------------------------- closed sets, engine re-planning
+RANKING = "Name a country that ranks in its continent's top 5 by population"
+OLD_FILE = HERE.parent.parent / "data" / "experiments" / "points6" / "solve_check" / "madeup.points6.adaptive.npz"
+
+
+def _toy(n_hist: int = 30, n_set: int = 8, tries: int = TRIES) -> tuple[dict, dict, list]:
+    """A merged table: n_hist history rows (the first 3 named by set terms) + engine-only set members."""
+    rng = np.random.default_rng(3)
+    Qh = np.zeros((n_hist, 5))
+    a = rng.uniform(0.05, 0.5, n_hist)
+    Qh[:, 3], Qh[:, 4] = a * 0.8, a * 0.2  # deep-heavy history rows: the DP alone would open with them
+    Qh[:, 0] = 1 - a
+    terms = [(f"Set{j}", f"set{j}", float(10 + 20 * j), j + 1) for j in range(n_set)]
+    hist_strings = [f"Hist{i}" for i in range(n_hist)]
+    r = dict(strings=hist_strings, Q=Qh, ok=np.ones(n_hist, bool))
+    src = np.r_[np.zeros(n_hist, np.int8), np.ones(n_set - 3, np.int8)]
+    src[:3] = 2
+    ei = np.r_[np.full(n_hist, -1), np.arange(3, n_set)]
+    ei[:3] = [0, 1, 2]
+    Qe = np.tile([0.8, 0.2, 0.0, 0.0, 0.0], (n_set - 3, 1))
+    m = dict(strings=hist_strings + [t[0] for t in terms[3:]], Q=np.vstack([Qh, Qe]), ok=np.ones(n_hist + n_set - 3, bool),
+             src=src, eng_idx=ei, n_hist=n_hist)
+    return r, m, terms
+
+
+def test_closed_set_goes_first_and_outside_follows() -> None:
+    import points6_closed as CL
+    r, m, terms = _toy()
+    prior = CL.TierPrior.fit([(np.arange(1.0, 9.0), np.array([4, 3, 2, 2, 1, 1, 1, 1]))] * 5)
+    mc = CL.apply_closed(m, r, terms, prior, "Name a toy thing", TRIES)
+    seq = mc["seq"]
+    members = set(np.flatnonzero(np.asarray(mc["src"]) > 0).tolist())
+    assert len(seq) == TRIES and len(set(seq)) == TRIES
+    assert set(seq[:len(members)]) == members, "every set member is guessed before any out-of-set candidate"
+    assert any(j not in members for j in seq), "out-of-set history candidates follow the set (not dropped)"
+    assert len(mc["strings"]) == len(m["strings"]), "nothing is removed"
+    eng_only = [j for j in seq[:len(members)] if j >= m["n_hist"]]
+    sl = [terms[mc["eng_idx"][j]][2] for j in eng_only]
+    assert sl == sorted(sl), "engine-only members: least popular first (higher tiers)"
+    plain = C6.RF.fixed_order(np.asarray(m["Q"]), None, TRIES)
+    assert plain[0] not in members, "toy check: without the closed rule the DP opens outside the set"
+
+
+def test_engine_rejection_multiplier_and_old_files() -> None:
+    import points6_replan as RP
+    _, m, _ = _toy()
+    n = len(m["strings"])
+    Q = np.asarray(m["Q"])
+    rng = np.random.default_rng(1)
+    base = dict(Q=Q, ok=np.ones(n, bool), mem=np.zeros(n, np.uint64), emb=rng.normal(size=(n, 8)).astype(np.float16),
+                nbs=np.ones(40, np.float32), tries=TRIES, answers=list(m["strings"]), kind="points5", history="dev",
+                mode="learned", first=n - 1, fixed=np.arange(n)[::-1][:TRIES])
+    mult = np.ones((RP.KMAX + 2, RP.KMAX + 1))
+    mult[1, 0], mult[RP.KMAX + 1, 1] = 0.5, 0.9
+    st_old, st_new = AP5.start_from(dict(base)), AP5.start_from({**base, "src6": m["src"], "mult6": mult})
+    assert "next" not in st_old and "next" in st_new
+    eng = np.flatnonzero(np.asarray(m["src"]) == 1)
+    j = int(eng[0])
+    cand = np.array([i for i in range(n) if i != j])
+    pr = st_new["pr"]
+    ratio = np.clip(st_new["upd"](pr, [j], cand), 0, None) / st_old["upd"](st_old["pr"], [j], cand)
+    ce = np.asarray(m["src"])[cand] == 1
+    assert np.allclose(ratio[ce], 0.5, rtol=1e-4), "other engine-only rows: learned update x their factor"
+    assert np.allclose(ratio[~ce], 0.9, rtol=1e-4), "history rows: learned update x their factor"
+    ones = AP5.start_from({**base, "src6": m["src"], "mult6": np.ones((RP.KMAX + 2, RP.KMAX + 1))})
+    assert np.allclose(ones["upd"](ones["pr"], [j], cand), st_old["upd"](st_old["pr"], [j], cand)), \
+        "all-ones factors = the old update"
+    for st in (st_old, st_new):
+        g, out = AP5.next_guess(st, None), []
+        while g is not None:
+            out.append(g)
+            g = AP5.next_guess(st, "rejected")
+        assert len(out) == len(set(out)) == TRIES and out[0] == m["strings"][n - 1]
+    if OLD_FILE.exists():  # a points6 file written before this change: loads and plays exactly as P3AP does
+        import points3_adaptive_play as P3AP
+        for rid, prep in AP5.load(OLD_FILE).items():
+            assert "src6" not in prep
+            a, b = AP5.start_from(prep), AP5.start_from(prep)
+            ga, gb = AP5.next_guess(a, None), AP5.next_guess(b, None)
+            sa, sb = [ga], [gb]
+            for _ in range(TRIES - 1):
+                ga, gb = AP5.next_guess(a, "rejected"), P3AP.next_guess(b, "rejected")
+                sa.append(ga), sb.append(gb)
+            assert sa == sb and len(set(sa)) == TRIES, rid
+
+
+def test_closed_ranking_prompt_set_first() -> None:
+    s6 = scorer()
+    assert s6.rp is not None, "data/models/points6/replan.json needed (points6_replan_eval.py fit)"
+    r = s6.score(RANKING, TRIES)
+    assert r["facts"].get("closed"), r["facts"]
+    src = [int(r["src"][j]) for j in r["order"][:TRIES]]
+    n_set = int(sum(1 for x in r["src"] if x > 0))
+    assert all(x > 0 for x in src[:min(n_set, TRIES - 1)]), "set members first"
+    assert "prio6" in r["adaptive"] and "src6" in r["adaptive"]
+    g = all_rejected(r["adaptive"])
+    assert len(g) == len(set(g)) == TRIES and g[0] == r["answers"][r["order"][0]]
+
+
+def test_real_model_engine_rejection_multiplier() -> None:
+    """Served factors: after the best engine-only row is rejected, the other engine-only rows keep a sensible share
+    of their P(accepted) (dev outcomes: about 0.5x; the old learned update alone gave a median 0.16x)."""
+    s6 = scorer()
+    prep = s6.score("Name a film directed by Steven Spielberg", TRIES)["adaptive"]
+    assert "src6" in prep
+    st = AP5.start_from(prep)
+    pr, eng = st["pr"], np.flatnonzero(np.asarray(prep["src6"]) == 1)
+    assert len(eng) >= 3
+    j = int(eng[np.argmax(pr.e[eng])])
+    others = eng[eng != j]
+    med = float(np.median(st["upd"](pr, [j], others) / pr.a[others]))
+    assert 0.25 <= med <= 1.2, med
+
+
+def test_fallback_has_no_points6_keys() -> None:
+    """Facts unavailable -> the adaptive data is plain points5 (no src6 / prio6)."""
+    s6 = scorer()
+    keep = s6.use_facts, s6.em
+    try:
+        s6.use_facts, s6.em = False, None
+        for text in (RANKING, FACT):
+            a = s6.score(text, TRIES)["adaptive"]
+            assert "src6" not in a and "prio6" not in a, text
+    finally:
+        s6.use_facts, s6.em = keep
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     for name, fn in list(globals().items()):

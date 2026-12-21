@@ -63,8 +63,12 @@ def start_from(prep: dict, mode: str | None = None) -> dict:
     first = int(prep.get("first", fixed[0] if fixed else -1))
     if not 0 <= first < n or any(not 0 <= j < n for j in fixed):
         raise ValueError("fixed order out of range")
-    return dict(pr=pr, upd=upd, mode=mode, tries=tries, rk=rk, used=np.zeros(n, bool), rej=[], last=None,
-                answers=answers, fixed=fixed, first=first, done=False, ms=[])
+    state = dict(pr=pr, upd=upd, mode=mode, tries=tries, rk=rk, used=np.zeros(n, bool), rej=[], last=None,
+                 answers=answers, fixed=fixed, first=first, done=False, ms=[])
+    if "src6" in prep:  # optional points6 keys (engine re-planning, closed sets); absent in older files
+        import points6_replan
+        points6_replan.extend(state, prep)
+    return state
 
 
 def next_guess(state: dict, last_reply) -> str | None:
@@ -74,4 +78,4 @@ def next_guess(state: dict, last_reply) -> str | None:
         state["last"] = state["first"]
         state["ms"].append(1000 * (time.perf_counter() - t0))
         return state["answers"][state["first"]]
-    return P3AP.next_guess(state, last_reply)
+    return state.get("next", P3AP.next_guess)(state, last_reply)

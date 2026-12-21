@@ -314,7 +314,7 @@ def hybrid_order(r: dict, terms: list[tuple], how: str, text: str, tries: int, h
 
 # ---------------------------------------------------------------------------------------------- adaptive
 def adaptive_prep6(m: dict, pack: dict, emb, tries: int, history: str, mode: str = "learned",
-                   eng_emb: str = "zero") -> dict:
+                   eng_emb: str = "zero", ext: dict | None = None) -> dict:
     """points5 adaptive round data for a merged table. Engine-only rows have no neighbour sources (mem 0) and a
     zero embedding, so the learned update sees them as pool-only rows unrelated to any rejected guess: a
     rejected engine term does not pull the other engine terms down through similarity (checked in
@@ -336,7 +336,14 @@ def adaptive_prep6(m: dict, pack: dict, emb, tries: int, history: str, mode: str
         c = v[hmask][:50].mean(0)
         v[~hmask] = c / max(float(np.linalg.norm(c)), 1e-9)
     fixed = np.array([pos[int(j)] for j in m["seq"]], np.int64)
-    return dict(Q=Q[rows], ok=ok[rows], mem=mem, emb=v.astype(np.float16),
-                nbs=np.asarray(m["neighbour_sims"], np.float32)[:AC.NB], tries=int(tries),
-                answers=[m["strings"][i] for i in rows.tolist()], kind="points5", history=history, mode=mode,
-                first=int(fixed[0]) if len(fixed) else -1, fixed=fixed, rows=rows)
+    out = dict(Q=Q[rows], ok=ok[rows], mem=mem, emb=v.astype(np.float16),
+               nbs=np.asarray(m["neighbour_sims"], np.float32)[:AC.NB], tries=int(tries),
+               answers=[m["strings"][i] for i in rows.tolist()], kind="points5", history=history, mode=mode,
+               first=int(fixed[0]) if len(fixed) else -1, fixed=fixed, rows=rows)
+    if ext is not None:  # optional points6 re-planning keys (points6_replan.py); absent = points5 behaviour
+        out["src6"] = np.asarray(m.get("src", np.zeros(len(Q), np.int8)), np.int8)[rows]
+        out["mult6"] = np.asarray(ext["mult"], np.float64)
+        if m.get("prio") is not None:
+            out["prio6"] = np.asarray(m["prio"], np.int8)[rows]
+            out["closed6"] = np.asarray(ext["closed"], np.float64)
+    return out

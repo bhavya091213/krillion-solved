@@ -6,7 +6,9 @@
 
 Per prompt with a fact query (scripts/facts): CULL (fact_filter "fail" culled like a broken literal rule) and
 SOURCE (engine terms scored by data/models/points6/engine_model.json, merged with the history candidates and
-ordered by the points5 DP). Prompts without a query are scored exactly as points5. If the fact index cannot be
+ordered by the points5 DP). With data/models/points6/replan.json: CLOSED sets (points6_closed.query_info) are
+guessed first, and the adaptive file carries the optional points6 keys (src6 / mult6 / prio6 / closed6, see
+points6_replan.py) for engine re-planning. Prompts without a query are scored exactly as points5. If the fact index cannot be
 loaded, the engine model is missing or any fact call fails, the round is exactly points5 and the reason is
 logged (stderr and the scores file). Nothing here contacts a website.
 """
@@ -24,6 +26,7 @@ import numpy as np
 import config as K
 import points5_adaptive_play as AP5
 import points5_rulefirst as RF
+import points6_closed as CL
 import points6_core as C6
 from points5_serve import Scorer
 
@@ -57,6 +60,12 @@ class Scorer6(Scorer):
             self.why = f"fact index unavailable ({C6.facts_error()})"
             self.em = None
         self.use_facts = C6.facts() is not None
+        self.rp = None  # engine re-planning multipliers + closed-set tier prior (optional; absent = old points6)
+        if self.use_facts:
+            try:
+                self.rp = CL.ReplanModel.load()
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("replan model unavailable (%s: %s); engine re-planning as points5", type(e).__name__, e)
 
     def warm(self) -> None:
         super().warm()
@@ -83,6 +92,13 @@ class Scorer6(Scorer):
         info.update(pattern=pat, n_fact_fail=int(r.get("n_fact_fail", 0)), n_terms=len(terms))
         m = C6.merge(r, pat, terms, self.em, text, tries) if terms else \
             {**r, "src": np.zeros(len(r["strings"]), np.int8), "n_hist": len(r["strings"])}
+        ext = None
+        if terms and self.rp is not None:
+            qi = CL.query_info(text, pat, terms)
+            info.update(closed=qi["closed"], closed_source=qi["source"])
+            if qi["closed"] and self.rp.prior is not None:
+                m = CL.apply_closed(m, r, terms, self.rp.prior, text, tries, float(self.rp.closed[0]))
+            ext = dict(mult=self.rp.mult(pat), closed=self.rp.closed)
         seq = list(m["seq"])
         e = np.asarray(m["Q"]) @ RF.UPTS
         if m.get("keep") is not None:
@@ -90,7 +106,7 @@ class Scorer6(Scorer):
         extra = [j for j in np.argsort(-e, kind="stable")[:top + tries].tolist() if j not in set(seq)]
         order = (seq + extra)[:max(top, len(seq))]
         mode = "learned" if self.has_upd else "fixed"
-        prep = C6.adaptive_prep6(m, self.pack, self.emb, tries, self.history, mode)
+        prep = C6.adaptive_prep6(m, self.pack, self.emb, tries, self.history, mode, ext=ext)
         prep.pop("rows")
         info["engine_in_order"] = int(sum(int(m["src"][j]) == 1 for j in seq))
         return dict(text=text, tries=tries, guesses=[m["strings"][i] for i in seq], P=np.asarray(m["Q"])[seq].tolist(),

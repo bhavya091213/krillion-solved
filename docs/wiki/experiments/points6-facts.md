@@ -198,3 +198,114 @@ re-derives `cull_patterns`. The same environment variables must be set when solv
   the all-history pack differ from the fold models').
 - The engine over-discount after rejections (0.16 vs about 0.5) is measured, not fixed (needs a play.py change).
 - An earlier slim build at 191 shards was renamed to `slim\n00191.old1797847282` (3.3 GB, superseded; not deleted).
+
+## Closed sets and engine re-planning
+
+Agent: Opus, 2026-12-21. DEV prompts only, fold-honest (factors, tier prior and engine model fitted on the other
+four folds), 16 tries; same rounds.pkl (table at 81%) as above. Code: `points6_closed.py` (closed or open, tier
+prior, set-first table, `replan.json`), `points6_replan.py` (play-time updater and planner),
+`points6_replan_eval.py` (`rounds` / `game` / `fit`). Logs and numbers: `data/experiments/points6/replan_eval.*`,
+`replan_game.*`, `closed_check/`.
+
+### Closed sets (rule, not fitted)
+
+- **Closed or open.** `fact_query_info(text)["closed"]` when the fact API gives it (it now does; any of
+  `closed` / `closed_set` / `is_closed` / `exact` or `kind` = closed/open is read), else the local rule: the query is
+  a ranking (pattern `b_rank` or a `rank` filter, "top N ... within a group"). Used only when the result has 3-300
+  terms.
+- **Set first.** Every member (engine-only rows and history rows named by a term) gets P(accepted) = 0.8 (name
+  mismatches; a constant, not fitted). Tier split given accepted: engine-only members get a prior from their
+  popularity percentile within the set and the set size; history members keep their own tier-model split (c). The
+  fixed order is the points5 DP *within the set* first, then the DP over the other rows for the slots left, then
+  the usual safe last try over all rows (`points6_replan.prio_plan`). Out-of-set history rows follow the set; none is
+  removed (d). Literal / sound rules apply as before (a failing member loses the priority).
+- **Tier prior** (`replan.json` `tier_prior`, fitted on the accepted engine terms of the 137 dev fact prompts): the
+  data confirm that less popular members sit in higher tiers, in every set size. Least popular fifth vs most
+  popular fifth, share common: sets <= 8: 45% vs 78%; 9-20: 13% vs 83%; 21-60: 8% vs 80%; > 60: 3% vs 47%. Even
+  sets of <= 8 are not all common, so the "small set, order does not matter" case never applies on dev data; the
+  prior is interpolated between bins, so within a set the DP orders least popular first (ties: least popular first).
+- **Play time.** Members stay first while the set is believed: P(set right) after kS rejected members =
+  (1-pi)(1-m)^kS / ((1-pi)(1-m)^kS + pi(1-q)^kS) with m = 0.8, pi = 0.1, q = 0.05 (constants); members' P(accepted)
+  is scaled by post + (1-post) q/m and the priority is dropped once post < 0.5 (after the second rejected member).
+- **Cannot be validated offline**: no dev prompt has a ranking query, and the dev rounds were built before the API
+  had a closed flag. As the closest check, a hand list of dev prompts whose *wording* defines a set (countries by
+  region / language / area / population, capitals, NFL / NBA / MLB teams, Premier League clubs, cities over a
+  population) with 3-300 terms was treated as closed: **24 prompts** (several of those engine sets are far from exact,
+  e.g. 271 terms for countries in Asia). Fixed: points6 91.7% / 67.7 -> set-first 95.8% / 73.1 points per round
+  (+5.4 +- 4.6, 8 changed). Adaptive: old points6 100% / 77.9, new re-planning 95.8% / 77.1, set-first 95.8% / 72.1
+  (set-first - old -5.8 +- 4.9, 9 changed). Too few prompts to say anything: both differences are within 1.2 SE and
+  point in opposite directions. On pooled dev the closed rule changes nothing measurable (fixed +0.7 +- 0.6 mean
+  game; adaptive -0.7 +- 0.9), and in production it fires only on API-closed or ranking queries.
+
+### Engine re-planning
+
+- **What the 0.16x is.** The learned update cuts the other engine-only rows to a median 0.16x after one rejected
+  engine row (P-weighted 0.16x) and to 0.15x after one rejected *history* row; history rows go to 0.58x (0.44x
+  weighted) after an engine rejection. Raw outcome / prediction ratios on dev (three orders per prompt: the fixed
+  order, engine rows first, history rows first; every prompt-step weight 1): engine-only rows after (1 engine, 0
+  history) rejections 3.2x the learned prediction, after (0, 1-3) 3.5x; history rows after 1 engine rejection 1.8x.
+  So the learned update over-discounts engine rows about 3x after any rejection, and history rows after engine
+  rejections about 1.7x.
+- **Fix** (`mult6`): the learned update keeps its per-row shape (a constant multiplier in its place played worse:
+  70-73.7 vs 73.8 points per round on the 137 prompts for c = 0.1-0.8, `data/experiments/points6/replan_try/`) and its
+  output is multiplied by a factor per (rejected engine-only kE, rejected history kH; counts capped at 3) for engine-only
+  rows, and per kE for history rows (factors clipped to 0.02-5). Ratio of sums, shrunk toward the kE row's pooled ratio (pooled) or toward pooled
+  (per pattern). Served: **pooled** (patterns too thin: 84 / 27 / 13 / 9 / 4 prompts; per pattern was no better).
+  Served factors, engine-only rows, kE = 0..3 by kH = 0..3: kE 0: 1, 3.53, 3.46, 3.65; kE 1: 3.21, 2.81, 2.55,
+  3.46; kE 2: 1.15, 1.36, 1.57, 1.61; kE 3+: 0.79, 0.44, 0.72, 2.37 (kE >= 2 cells are thin and shrunk); history
+  rows after kE = 1, 2, 3+: 1.73, 1.58, 2.24.
+- **Effect on beliefs** (fold-honest, rejecting the best engine-only row): other engine-only rows 0.16x -> 0.50x
+  (median; 0.52x weighted), matching the 0.53x measured above; after rejecting the best history row, engine-only rows
+  0.15x -> 0.52x; history rows after an engine rejection 0.58x -> 1.0x.
+- **Effect on play: none measurable.**
+
+| prompts | points6 fixed | old adaptive | new adaptive (pooled) | new - old |
+|---|---|---|---|---|
+| 137 fact prompts with terms (per round) | 89% / 65.7 | 98.5% / 73.8 | 97.1% / 73.4 | -0.4 +- 1.3 (16 changed); per pattern 0.0 +- 1.5 |
+| 194 query prompts (per round) | 80% / 56.5 | 93% / 66.7 | 92% / 66.4 | -0.3 +- 0.9 |
+| pooled dev 1,274, P(500+) | 5.6 | 7.2 | 7.1 | -0.06 +- 0.17 |
+| pooled dev, mean game | 340.8 | 362.6 | 362.4 | -0.3 +- 1.0 |
+| pooled dev, empty rounds | 27.3% | 21.4% | 21.6% | |
+| R days 101-156 (182): P(500+) / mean | 11.8 / 381.9 | 14.6 / 409.4 | 14.2 / 408.5 | -0.4 +- 0.4 / -1.0 +- 0.9 (1 prompt) |
+
+  Calibrated beliefs do not buy points here: after a rejection the plan's *order* matters, and the learned update's
+  per-row shape already orders the engine rows; raising their level mostly moves engine rows ahead of history rows a
+  try earlier or later. The correction is served because it is the honest update (and needed for closed sets), not
+  because it scores more. Re-planning stays fast: max 12.9 ms per step (p99 11.5 ms) over all simulated rounds.
+
+### File format (backward compatible)
+
+The adaptive file stays `kind = "points5"`; rounds may carry optional keys `src6` (0 history / 1 engine only /
+2 both), `mult6` ((KMAX + 2) x (KMAX + 1), KMAX = 3; all ones = old behaviour), and for closed sets `prio6` (member)
+and `closed6` ([m, pi, q]). `points5_adaptive_play.start_from` calls `points6_replan.extend` when `src6` is present
+(+4 lines), and `next_guess` uses the state's `next` when set (1 line changed). Files without the keys (points5, and
+points6 files written before this change) load and play exactly as before (tested against
+`solve_check/madeup.points6.adaptive.npz` and `P3AP.next_guess`). `play.py` is unchanged. Without
+`data/models/points6/replan.json` points6 serves as before (no closed rule, no factors).
+
+### Made-up prompts (all history, 16 tries; `closed_check/madeup3.*`)
+
+- Ranking, "top 5 by population in its continent": API closed, 30 terms; the first 8 guesses are all set members,
+  least popular first by the tier prior; history candidates outside the set follow.
+- "Name a member of The Beatles": the API flags it closed with only 4 terms (a partial set from the table: two
+  well-known members are missing), so the 4 are guessed first and the history candidates follow from try 5.
+  This shows the risk of trusting a closed flag on a partial table; the posterior drops the priority after two
+  rejected members.
+- "Name a type of cheese": no fact query (class only), exactly points5.
+
+### Refit after the fact index is rebuilt
+
+    cd scripts\live
+    ..\..\.venv\Scripts\python.exe points6_data.py                 # rounds.pkl on the new table (~10 min, 3 threads)
+    ..\..\.venv\Scripts\python.exe points6_eval.py fit             # serving engine model
+    ..\..\.venv\Scripts\python.exe points6_replan_eval.py rounds   # fold-honest numbers above (~1.5 min)
+    ..\..\.venv\Scripts\python.exe points6_replan_eval.py game     # game level
+    ..\..\.venv\Scripts\python.exe points6_replan_eval.py fit      # data/models/points6/replan.json (pooled; "fit pattern" for per pattern)
+
+### Not verified
+
+- The closed-set rule on any real ranking prompt (none in dev) and on API-closed dev prompts (the dev rounds predate
+  the flag; rebuild rounds.pkl, then select rows by `fact_query_info(text)["closed"]` for a direct check).
+- The constants m = 0.8, pi = 0.1, q = 0.05 and the 3-300 size window are chosen, not fitted.
+- Factors were fitted with each training prompt's out-of-fold engine model, which itself saw the test fold (a
+  second-order leak, as for the cull gate). The update model shares the in-sample caveat of points5.

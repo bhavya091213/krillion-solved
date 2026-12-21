@@ -226,3 +226,9 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   P(>=500) 5.2% -> 7.2%, mean game 345 -> 363; days 101-156 unchanged (only 7 of 182 prompts
   get a query). Table v1 at 81%. Ranking prompts have no dev examples and are not yet handled
   well: the solver still opens with history candidates.
+- points6, closed sets and engine re-planning: when a fact query defines the answer set exactly
+  (3-300 terms) the set is guessed first, least popular members first, history candidates
+  outside it after (not removed). A rule with chosen constants; no dev ranking prompt exists,
+  and on 24 hand-picked set-like dev prompts the effect is within noise (+5.4 +/- 4.6 fixed,
+  -5.8 +/- 4.9 adaptive). Engine terms after a rejection now keep about 0.5x (was 0.16x);
+  play results unchanged within noise.

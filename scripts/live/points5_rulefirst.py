@@ -63,8 +63,10 @@ def _subset(g: dict, keep: np.ndarray) -> dict:
 
 
 def score(fh, g: dict, ex: list[int], accept, model, cols: list[int], text: str, tries: int, threads: int,
-          rulefirst: bool = True, cap: int = K.MAX_CANDIDATES) -> dict:
-    """Capped candidates, tier probabilities, rule weights and the fixed order for one prompt."""
+          rulefirst: bool = True, cap: int = K.MAX_CANDIDATES, extra=None) -> dict:
+    """Capped candidates, tier probabilities, rule weights and the fixed order for one prompt.
+    extra: optional callable (capped norms, neighbours, neighbour_sims) -> columns appended after X[:, cols]
+    (the kind features, points5_kind_serve.QueryKind); None (default) = the unchanged path."""
     pack = fh.pack
     union = len(g["norms"])
     base = fh.accept_features(g, ex)
@@ -80,7 +82,9 @@ def score(fh, g: dict, ex: list[int], accept, model, cols: list[int], text: str,
         fail, n_pass = np.zeros(len(keep_idx), bool), len(keep_idx)
     g2 = _subset(g, keep_idx)
     X = fh.features5(g2, ex, union, base[keep_idx])
-    P = model.predict(X[:, cols], num_threads=threads).astype(np.float64)
+    Xm = X[:, cols] if extra is None else np.hstack([X[:, cols].astype(np.float32),
+                                                     extra(g2["norms"], g["neighbours"], g["neighbour_sims"])])
+    P = model.predict(Xm, num_threads=threads).astype(np.float64)
     strings = [pack["strings"][s] for s in pack["rep"][g2["norms"]].tolist()]
     if rulefirst:
         ok = ~fail

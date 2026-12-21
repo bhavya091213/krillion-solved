@@ -57,7 +57,13 @@ def main() -> int:
                          "fixed fallback")
     ap.add_argument("--history", default="all", choices=["all", "dev"],
                     help="points5 only: history pack (all = every prompt's answer list, dev = dev prompts only)")
+    ap.add_argument("--kind-features", action="store_true",
+                    help="points5 / points6: serve the kind-feature packs (points5_kind_serve.py; same as "
+                         "KRILLION_KIND=1); off by default")
     args = ap.parse_args()
+    if args.kind_features:
+        import os
+        os.environ["KRILLION_KIND"] = "1"
     if args.adaptive and args.policy not in ("points3", "points5", "points6", "points7"):
         ap.error("--adaptive needs --policy points3, points5 or points6")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -53,6 +53,13 @@ class _Iso:
 
 
 HISTORY_DIRS = {"dev": P5.MODELS, "all": P5.MODELS_ALL}
+KIND_DIRS = {"dev": P5.MODELS.parent / "points5_kind", "all": P5.MODELS.parent / "points5_kind_all"}
+
+
+def kind_default() -> bool:
+    """The kind option (points5_kind_serve.py) is OFF unless KRILLION_KIND=1 is set."""
+    import os
+    return os.environ.get("KRILLION_KIND", "0").strip() == "1"
 HISTORY_SPLIT = {"dev": None, "all": "all"}
 HISTORY_TEXT = {
     "dev": "all 1,274 dev prompts (no locked-test, no extras); each training prompt saw history minus itself and "
@@ -122,12 +129,16 @@ def train(variant: str, cal: bool, adaptive_root: str | None, threads: int, hist
 class Scorer:
     """history: 'dev' (data/models/points5, dev-only history) or 'all' (data/models/points5_all, every prompt's
     answer list as history). rulefirst: the points3 rule-first cull (points5_rulefirst.py); False = the old path.
-    encoder: 'cpu' (default) or 'auto' (embed.load_encoder: DirectML when available, as the other policies)."""
+    encoder: 'cpu' (default) or 'auto' (embed.load_encoder: DirectML when available, as the other policies).
+    kind: serve the kind-feature packs data/models/points5_kind[_all] (points5_kind_serve.py); None = KRILLION_KIND=1
+    in the environment, else off (the default path is unchanged)."""
 
-    def __init__(self, threads: int = 5, history: str = "dev", rulefirst: bool = True, encoder: str = "cpu"):
+    def __init__(self, threads: int = 5, history: str = "dev", rulefirst: bool = True, encoder: str = "cpu",
+                 kind: bool | None = None):
         if history not in HISTORY_DIRS:
             raise ValueError(f"history must be one of {sorted(HISTORY_DIRS)}, got {history!r}")
-        models = HISTORY_DIRS[history]
+        self.kind = kind_default() if kind is None else bool(kind)
+        models = (KIND_DIRS if self.kind else HISTORY_DIRS)[history]
         self.history, self.models, self.rulefirst, self.encoder_kind = history, models, rulefirst, encoder
         self.pack = H.load()
         self.tiers = PF.load_tiers(self.pack)
@@ -135,7 +146,7 @@ class Scorer:
         self.meta = json.loads((models / "meta.json").read_text(encoding="utf-8"))
         if self.meta.get("history_set", "dev") != history:
             raise ValueError(f"{models / 'meta.json'} is for history {self.meta.get('history_set', 'dev')!r}")
-        self.cols = [P5.FEATURES.index(f) for f in self.meta["features"]]
+        self.cols = [P5.FEATURES.index(f) for f in self.meta["features"] if not (self.kind and f.startswith("kind_"))]
         self.fh = P5.Hist5(self.pack, self.tiers, HISTORY_SPLIT[history], threads)
         self.accept = lgb.Booster(model_file=str(models / "accept_serve.txt"))
         self.model = lgb.Booster(model_file=str(models / "multi5_serve.txt"))
@@ -146,6 +157,10 @@ class Scorer:
         self.has_upd = (models / "upd_all.txt").exists()
         self.threads, self.encoder = threads, None
         self.emb = np.load(K.DATA / "emb_answers.npy", mmap_mode="r")
+        self.qkind = None
+        if self.kind:
+            import points5_kind_serve as KS
+            self.qkind = KS.QueryKind(self.pack, self.meta, self.embed, self.emb)
 
     def embed(self, text: str) -> np.ndarray:
         if self.encoder is None:
@@ -177,7 +192,11 @@ class Scorer:
         q = self.embed(text)
         pool = fh.pool_top(q[None], K.N_POOL, [np.zeros(0, np.int64)])[0]
         g = fh.generate(self.pemb, q, [], pool)
-        r = RF.score(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, self.rulefirst)
+        if self.qkind is None:
+            r = RF.score(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, self.rulefirst)
+        else:
+            r = RF.score(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, self.rulefirst,
+                         extra=self.qkind.for_text(text))
         seq = list(r["seq"])
         e = r["Q"] @ RF.UPTS
         if r["keep"] is not None:

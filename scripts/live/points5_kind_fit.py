@@ -29,7 +29,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--splits", nargs="+", default=["0", "1", "2", "3", "4", "fwd"])
     ap.add_argument("--threads", type=int, default=5)
+    ap.add_argument("--kind", default="kind", help="kind file prefix: kind (default), kind_gen, kind_soft, kind_gs")
+    ap.add_argument("--variant", default=VARIANT)
     a = ap.parse_args()
+    variant = a.variant
     MODELS.mkdir(parents=True, exist_ok=True)
     pack = H.load()
     _, fold_of = P4.split_info(pack)
@@ -42,7 +45,7 @@ def main() -> None:
     preds, evs = {}, {}
     for s in a.splits:
         d = np.load(P5.OUT / f"rows_{s}.npz")
-        kd = np.load(P5.OUT / f"kind_{s}.npz")
+        kd = np.load(P5.OUT / f"{a.kind}_{s}.npz")
         tr = {k[3:]: d[k] for k in ("tr_y", "tr_p", "tr_wr", "tr_top")}
         ev = {k[3:]: d[k] for k in d.files if k.startswith("ev_") and k != "ev_X"}
         evs[s] = ev
@@ -52,12 +55,12 @@ def main() -> None:
         Xt = np.hstack([d["tr_X"][sel][:, :34].astype(np.float32), kd["tr_K"][sel]])
         m = F.fit(Xt, tr["y"][sel], w[sel], a.threads)
         del Xt
-        m.save_model(str(MODELS / f"multi5_{VARIANT}_{s}.txt"))
+        m.save_model(str(MODELS / f"multi5_{variant}_{s}.txt"))
         Xe = np.hstack([d["ev_X"][:, :34].astype(np.float32), kd["ev_K"]])
         preds[s] = m.predict(Xe, num_threads=a.threads).astype(np.float16)
         del Xe
         imp = dict(zip(FEATURES, m.feature_importance("gain").round().astype(int).tolist()))
-        log(f"split {s}: {int(sel.sum())} rows; kind gain " + str({k: imp[k] for k in KD.KIND}))
+        log(f"{variant} split {s}: {int(sel.sum())} rows; kind gain " + str({k: imp[k] for k in KD.KIND}))
     for suffix, ss in (("", [s for s in a.splits if s != "fwd"]), ("_fwd", [s for s in a.splits if s == "fwd"])):
         if not ss:
             continue
@@ -72,7 +75,7 @@ def main() -> None:
                       norm=np.concatenate([evs[s]["norms"][sl] for _, s, sl in parts]),
                       acc=np.concatenate([evs[s]["acc"][sl] for _, s, sl in parts]))
         P = np.concatenate([preds[s][sl] for _, s, sl in parts])
-        np.savez(P5.OUT / f"oof_{VARIANT}{suffix}.npz", P=P, leaky=np.zeros(len(parts), bool), **common)
+        np.savez(P5.OUT / f"oof_{variant}{suffix}.npz", P=P, leaky=np.zeros(len(parts), bool), **common)
     log("saved")
     logf.close()
 

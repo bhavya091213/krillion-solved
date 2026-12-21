@@ -34,7 +34,8 @@ DAILY_TRIES = 16
 FACT_WARM_PROMPT = "Name a country in Africa"  # any prompt that triggers a fact query
 PUFFER_LIST = 12
 RARE_MIN_P = 0.7          # "very likely accepted" floor for the Rare ordering
-RARE_MIN_COUNT = 5        # below this many, the floor relaxes to the top answers by P(accepted)
+RARE_MIN_COUNT = 5        # below this many sure answers, Rare ranks by expected points instead
+RARE_FLOOR_P = 0.2        # long shots below this are left out of that ranking
 CACHE_SIZE = 64
 MAX_SESSIONS = 200
 LOW_SIM = 0.80            # nearest past prompt below this cosine -> say confidence is low
@@ -147,7 +148,7 @@ def row(rnd: Round, j: int, upts: np.ndarray) -> dict:
 
 def puffer_order(rnd: Round, upts: np.ndarray, used: frozenset, order: str, n: int = PUFFER_LIST) -> list[int]:
     """Row indices for Puffer Party. safe: P(accepted) descending. rare: among answers with P(accepted) >=
-    RARE_MIN_P (or the top answers by P when too few clear it), expected points if accepted descending."""
+    RARE_MIN_P, points if accepted descending; when fewer than RARE_MIN_COUNT clear it, expected points descending."""
     if order not in ("safe", "rare"):
         raise ServiceError("order must be 'safe' or 'rare'")
     p_acc = rnd.Q[:, 1:].sum(axis=1)
@@ -157,10 +158,16 @@ def puffer_order(rnd: Round, upts: np.ndarray, used: frozenset, order: str, n: i
     if order == "safe":
         return by_p[:n].tolist()
     pool = by_p[p_acc[by_p] >= RARE_MIN_P]
+    if len(pool) >= RARE_MIN_COUNT:
+        gain = (rnd.Q[pool, 1:] @ upts[1:]) / np.maximum(p_acc[pool], 1e-9)
+        return pool[np.argsort(-gain, kind="stable")][:n].tolist()
+    # too few sure answers: rank by expected points (P(accepted) x rarity) so common answers do not lead,
+    # dropping long shots below RARE_FLOOR_P unless that would leave fewer than RARE_MIN_COUNT
+    pool = by_p[p_acc[by_p] >= RARE_FLOOR_P]
     if len(pool) < RARE_MIN_COUNT:
         pool = by_p[:RARE_MIN_COUNT]
-    gain = (rnd.Q[pool, 1:] @ upts[1:]) / np.maximum(p_acc[pool], 1e-9)
-    return pool[np.argsort(-gain, kind="stable")][:n].tolist()
+    expected = rnd.Q[pool, 1:] @ upts[1:]
+    return pool[np.argsort(-expected, kind="stable")][:n].tolist()
 
 
 class SolverService:

@@ -102,16 +102,16 @@ def test_puffer() -> None:
     gain = [r["points_if_accepted"] for r in rare["rows"]]
     assert gain == sorted(gain, reverse=True)
     assert len(rare["rows"]) >= S.RARE_MIN_COUNT and all(r["p_accept"] >= S.RARE_MIN_P for r in rare["rows"])
-    # fallback path: raise the floor so only 2 answers clear it (< RARE_MIN_COUNT) -> exactly the top
-    # RARE_MIN_COUNT answers by P(accepted), and a long shot is never listed first
+    # fallback path: raise the floor so only 2 answers clear it (< RARE_MIN_COUNT) -> ranked by expected
+    # points, with long shots below RARE_FLOOR_P left out
     floor, S.RARE_MIN_P = S.RARE_MIN_P, 0.9
     try:
         fb = svc.rank_puffer("Name a cheese from Spain", [], "rare")["rows"]
     finally:
         S.RARE_MIN_P = floor
-    top_by_p = sorted(ANSWERS, key=lambda a: -Q[ANSWERS.index(a), 1:].sum())[:S.RARE_MIN_COUNT]
-    assert len(fb) == S.RARE_MIN_COUNT and {r["answer"] for r in fb} == set(top_by_p)
-    assert fb[0]["p_accept"] >= 0.8
+    ev = [r["p_accept"] * r["points_if_accepted"] for r in fb]
+    assert len(fb) >= S.RARE_MIN_COUNT and all(x >= y - 0.05 for x, y in zip(ev, ev[1:])), ev
+    assert all(r["p_accept"] >= S.RARE_FLOOR_P for r in fb)
     try:
         svc.rank_puffer("Name a cheese from Spain", [], "wild")
         raise AssertionError("bad order accepted")

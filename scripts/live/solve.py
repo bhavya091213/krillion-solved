@@ -38,8 +38,9 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
-    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2"])
-    ap.add_argument("--utility", default="points", help="points policy: points / kheavy / deep")
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3"])
+    ap.add_argument("--utility", default="points",
+                    help="points policy: points / kheavy / deep; points3: points (=target500) / many")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
     args = ap.parse_args()
@@ -53,7 +54,7 @@ def main() -> int:
     out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
     solver = Solver(use_lm=not args.no_lm)
     pack = solver.pack
-    if args.policy in ("points", "points2"):
+    if args.policy in ("points", "points2", "points3"):
         return solve_points(args, prompts, solver, out)
     guesses, details = {}, []
     for i, p in enumerate(prompts):
@@ -82,7 +83,10 @@ def main() -> int:
 def solve_points(args, prompts, solver, out) -> int:
     if args.out is None:  # never overwrite the Krillion policy's guesses file
         out = args.prompts.with_name(args.prompts.stem + f".{args.policy}.guesses.json")
-    if args.policy == "points2":
+    if args.policy == "points3":  # target-500 utility (points3_policy.py)
+        from points3_policy import Points3Policy
+        pol = Points3Policy(solver)
+    elif args.policy == "points2":
         from points2_policy import Points2Policy
         pol = Points2Policy(solver)
     else:

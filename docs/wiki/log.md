@@ -112,3 +112,22 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   examples 46.7 points per round at 6 tries, 44% accepted, Krillion first 2%, 8.8 s per prompt,
   8.3 GB VRAM; Gemma 3 4B 37.5, 41%, 1%, 5.2 s. Hosted small model on the same prompts: 69.6, 80%,
   7%. Main gap: invalid or invented answers.
+- No-language-model direction (2026-12-20). The user dropped chat models entirely and set the
+  metric to a game total of 500+. Findings, each on its own page:
+  - [retriever](experiments/retriever.md): trained retrieval over the Wikipedia pool finds the
+    Krillion in its top 500 for 13.1% of prompts (cosine 3.5%) but points barely move: union with
+    history 44.2 at 6 tries against 41.4 (inside noise).
+  - [wikilists](experiments/wikilists.md): Wikipedia lists and categories through the API, 36.5
+    alone, 41.5 with history. 32 of 54 failures have no list that could answer them.
+  - [coverage-gap](experiments/coverage-gap.md): 80.8% of dev Krillions are pool titles, 86.4% are
+    under some English Wikipedia title; the rest are minor named things, technical and foreign
+    terms, species, compound phrases.
+  - [prompt-types](experiments/prompt-types.md): hand-written parser, 40% of prompts get a runnable
+    rule. Type only 39%, fact 29%, franchise 14%, spelling 9%, association 6%. No opinion prompts.
+  - [opinion-prompts](experiments/opinion-prompts.md): soft prompts are property, association,
+    behaviour and synonym prompts; deep cuts are the middle of each list by page views.
+  - [target-500](experiments/target-500.md): points2 reaches 500 in about 1% of games at 6 tries
+    (mean 270). No ordering change helps. Tries curve: 10 tries 3%, 16 about 6-7%, 30 12%, 60 21%.
+    A deep cut is nearly always among the candidates but at model rank 20-100.
+  - [word-rules](experiments/word-rules.md): spelling rules are applied exactly by the game. Hard
+    filtering plus deep-first ordering: 74.6 points per round on the 105 rule prompts against 61.7.

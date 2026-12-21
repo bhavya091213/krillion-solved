@@ -48,6 +48,8 @@ def dev_prompts() -> list[tuple[int, dict]]:
 
 def cand_keys(fx: FX, rows: np.ndarray) -> dict[int, set[str]]:
     """row -> its normalised name keys (label, aliases, enwiki)."""
+    if getattr(fx, "keys", None) is None:  # slim index
+        return fx.row_keys(rows)
     q = pa.array(fx.qid[rows].astype(np.uint32))
     sub = fx.keys.filter(pc.is_in(fx.keys["qid"], value_set=q))
     by_q: dict[int, set[str]] = defaultdict(set)
@@ -205,6 +207,12 @@ def main() -> None:
             print(f"  {n} prompts {time.time() - t0:.0f}s", flush=True)
     summ = summarise(recs, ref, ref6)
     summ.update(frac=fx.frac, shards=len(fx.shards), tag=tag)
+    try:
+        from fx_slim import mem_stats
+        summ["memory_gb"] = mem_stats()
+        print(f"memory {summ['memory_gb']}", flush=True)
+    except ImportError:
+        pass
     (OUT / f"measure_{tag}.json").write_text(json.dumps(summ, indent=1), encoding="utf-8")
     with (OUT / f"prompts_{tag}.jsonl").open("w", encoding="utf-8") as h:
         for r in recs:

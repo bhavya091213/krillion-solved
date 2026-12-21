@@ -1,0 +1,140 @@
+"""solve.py --policy points6: points5 + the fact engine (docs/wiki/experiments/points6-facts.md).
+
+    python scripts/live/solve.py --prompts data/live/<name>.json --policy points6 --tries 16 [--history all|dev]
+      -> <name>.points6.guesses.json / .scores.json / .adaptive.npz (points5 adaptive format: play.py --adaptive
+         routes it to points5_adaptive_play unchanged)
+
+Per prompt with a fact query (scripts/facts): CULL (fact_filter "fail" culled like a broken literal rule) and
+SOURCE (engine terms scored by data/models/points6/engine_model.json, merged with the history candidates and
+ordered by the points5 DP). Prompts without a query are scored exactly as points5. If the fact index cannot be
+loaded, the engine model is missing or any fact call fails, the round is exactly points5 and the reason is
+logged (stderr and the scores file). Nothing here contacts a website.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import threading
+import time
+
+import numpy as np
+
+import config as K
+import points5_adaptive_play as AP5
+import points5_rulefirst as RF
+import points6_core as C6
+from points5_serve import Scorer
+
+logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(message)s")
+LOG = logging.getLogger("points6")
+
+
+class Scorer6(Scorer):
+    """points5 Scorer plus facts. use_facts=False (or an unavailable index / model) -> points5 output."""
+
+    def __init__(self, *a, use_facts: bool = True, model_path=C6.MODEL_PATH, **kw):
+        self._prefetch = None
+        if use_facts and C6.facts() is not None:  # read the fact index in the background while points5 loads
+            fx = C6.facts().engine().fx
+            if hasattr(fx, "prefetch"):
+                self._prefetch = threading.Thread(target=fx.prefetch, daemon=True)
+                self._prefetch.start()
+        super().__init__(*a, **kw)
+        self.em, self.design, self.why, self.use_facts, self.cull_pats = None, "dp", None, False, set()
+        if not use_facts:
+            self.why = "facts disabled"
+            return
+        try:
+            self.em = C6.EngineModel.load(model_path)
+            meta = json.loads(model_path.read_text(encoding="utf-8"))
+            self.design, self.cull_pats = str(meta.get("design", "dp")), set(meta.get("cull_patterns", []))
+        except Exception as e:  # noqa: BLE001
+            self.why = f"engine model unavailable ({type(e).__name__}: {e})"
+            LOG.warning("%s; points6 = points5", self.why)
+        if C6.facts() is None:
+            self.why = f"fact index unavailable ({C6.facts_error()})"
+            self.em = None
+        self.use_facts = C6.facts() is not None
+
+    def warm(self) -> None:
+        super().warm()
+        if self._prefetch is not None:
+            self._prefetch.join()
+
+    def score(self, text: str, tries: int = 16, top: int = 0) -> dict:
+        fh = self.fh
+        q = self.embed(text)
+        pool = fh.pool_top(q[None], K.N_POOL, [np.zeros(0, np.int64)])[0]
+        g = fh.generate(self.pemb, q, [], pool)
+        info = dict(pattern=None, n_fact_fail=0, n_terms=0, fallback=self.why)
+        t0 = time.time()
+        ffail, pat, terms = None, None, []
+        if self.use_facts:
+            pat = C6.query_pattern(text)
+            if pat in self.cull_pats:  # CULL only for patterns whose "fail" was reliable on dev (engine_model.json)
+                strings_all = [self.pack["strings"][s] for s in self.pack["rep"][g["norms"]].tolist()]
+                ffail = C6.fact_fail(text, strings_all)
+            if pat is not None and self.em is not None:
+                pat, terms = C6.engine_terms(text)
+        info["fact_s"] = round(time.time() - t0, 2)
+        r = C6.score6(fh, g, [], self.accept, self.model, self.cols, text, tries, self.threads, ffail)
+        info.update(pattern=pat, n_fact_fail=int(r.get("n_fact_fail", 0)), n_terms=len(terms))
+        m = C6.merge(r, pat, terms, self.em, text, tries) if terms else \
+            {**r, "src": np.zeros(len(r["strings"]), np.int8), "n_hist": len(r["strings"])}
+        seq = list(m["seq"])
+        e = np.asarray(m["Q"]) @ RF.UPTS
+        if m.get("keep") is not None:
+            e = np.where(m["keep"], e, -np.inf)
+        extra = [j for j in np.argsort(-e, kind="stable")[:top + tries].tolist() if j not in set(seq)]
+        order = (seq + extra)[:max(top, len(seq))]
+        mode = "learned" if self.has_upd else "fixed"
+        prep = C6.adaptive_prep6(m, self.pack, self.emb, tries, self.history, mode)
+        prep.pop("rows")
+        info["engine_in_order"] = int(sum(int(m["src"][j]) == 1 for j in seq))
+        return dict(text=text, tries=tries, guesses=[m["strings"][i] for i in seq], P=np.asarray(m["Q"])[seq].tolist(),
+                    order=order, answers=m["strings"], Q=np.asarray(m["Q"]), ok=m["ok"], rules=r["rules"],
+                    n_pass=r["n_pass"], n_candidates=len(m["strings"]), adaptive=prep, src=m["src"], facts=info)
+
+
+def solve(args, prompts: list[dict]) -> int:
+    t0 = time.time()
+    out = args.out or args.prompts.with_name(args.prompts.stem + ".points6.guesses.json")
+    scorer = Scorer6(history=args.history, encoder="auto")
+    scorer.warm()
+    print(f"points6 ({args.history} history) loaded in {time.time() - t0:.1f}s"
+          f"{'' if scorer.why is None else ' -- ' + scorer.why}", flush=True)
+    guesses, details, preps = {}, [], {}
+    for i, p in enumerate(prompts):
+        rnd = p.get("round") or f"p{i + 1}"
+        t1 = time.time()
+        r = scorer.score(p["text"], args.tries, args.top)
+        guesses[rnd] = [r["answers"][j] for j in r["order"]]
+        preps[rnd] = {**r["adaptive"], "mode": args.adaptive or str(r["adaptive"]["mode"])}
+        Q = r["Q"]
+        secs = time.time() - t1
+        details.append(dict(round=rnd, text=p["text"], policy="points6", history=args.history, tries=args.tries,
+                            rules=r["rules"], n_candidates=r["n_candidates"], n_rule_pass=r["n_pass"], facts=r["facts"],
+                            guesses=[dict(rank=k + 1, answer=r["answers"][j], p_accept=round(float(Q[j, 1:].sum()), 4),
+                                          p_tiers=[round(float(x), 4) for x in Q[j]], rule_ok=bool(r["ok"][j]),
+                                          source=["history", "facts", "both"][int(r["src"][j])])
+                                     for k, j in enumerate(r["order"])],
+                            seconds=round(secs, 2)))
+        f = r["facts"]
+        print(f"\n[{rnd}] {p['text']}  ({r['n_candidates']} candidates, rules {r['rules'] or '-'}, facts "
+              f"{f['pattern'] or '-'}: {f['n_terms']} terms, {f['n_fact_fail']} culled, {secs:.1f}s)")
+        for k, j in enumerate(r["order"]):
+            tag = ["", " [facts]", " [both]"][int(r["src"][j])]
+            print(f"   {k + 1:2d}. {r['answers'][j]}   P(acc) {Q[j, 1:].sum():.2f}  P(K) {Q[j, 4]:.3f}{tag}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(guesses, indent=1, ensure_ascii=False), encoding="utf-8")
+    side = out.with_name(out.name.replace(".guesses.json", "") + ".scores.json") if out.name.endswith(".guesses.json") \
+        else out.with_suffix(".scores.json")
+    side.write_text(json.dumps(details, indent=1, ensure_ascii=False), encoding="utf-8")
+    stem = out.name[:-len(".guesses.json")] if out.name.endswith(".guesses.json") else out.stem
+    npz = out.with_name(stem + ".adaptive.npz")
+    AP5.dump(preps, npz)
+    print(f"\nwrote {out}, {side} and {npz} (play.py --adaptive {npz}; {args.tries} tries) "
+          f"in {time.time() - t0:.1f}s")
+    return 0

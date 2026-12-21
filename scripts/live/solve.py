@@ -41,7 +41,7 @@ def main() -> int:
     ap.add_argument("--prior", type=float, default=0.0)
     ap.add_argument("--no-lm", action="store_true")
     ap.add_argument("--w-accept", type=float, default=1.0, help="weight of the acceptance log-odds")
-    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5"])
+    ap.add_argument("--policy", default="krillion", choices=["krillion", "points", "points2", "points3", "points5", "points6"])
     ap.add_argument("--utility", default="points",
                     help="points policy: points / kheavy / deep; points3: points (=many, default) / target500 / deep / switch")
     ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
@@ -52,7 +52,7 @@ def main() -> int:
     ap.add_argument("--history", default="all", choices=["all", "dev"],
                     help="points5 only: history pack (all = every prompt's answer list, dev = dev prompts only)")
     args = ap.parse_args()
-    if args.adaptive and args.policy not in ("points3", "points5"):
+    if args.adaptive and args.policy not in ("points3", "points5", "points6"):
         ap.error("--adaptive needs --policy points3 or points5")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
@@ -61,8 +61,10 @@ def main() -> int:
     except (OSError, ValueError, AssertionError) as exc:
         print(f"cannot read prompts from {args.prompts}: expected a list of {{round, text}} ({exc})", file=sys.stderr)
         return 1
-    if args.policy == "points5":  # own models and history; no Solver needed
+    if args.policy in ("points5", "points6"):  # own models and history; no Solver needed
         from points5_solve import solve
+        if args.policy == "points6":  # points5 + the fact engine (points6_solve.py)
+            from points6_solve import solve
         return solve(args, prompts)
     out = args.out or args.prompts.with_name(args.prompts.stem + ".guesses.json")
     solver = Solver(use_lm=not args.no_lm)

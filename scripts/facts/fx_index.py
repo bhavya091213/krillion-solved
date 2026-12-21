@@ -177,6 +177,10 @@ class FX:
     @classmethod
     def load(cls, max_shards: int | None = None, table_dir: Path = TABLE_DIR,
              cache_dir: Path = CACHE_DIR) -> "FX":
+        """The slim memory-mapped index (fx_slim.py) unless FX_FULL=1 (old in-memory load, 13-15 GB)."""
+        if os.environ.get("FX_FULL") != "1":
+            import fx_slim
+            return fx_slim.load(max_shards, table_dir, cache_dir)
         names = _shard_names(table_dir, max_shards)
         nums = [n.split("-")[1] for n in names]
         ok = [n for n in nums if (cache_dir / f"keys-{n}.parquet").exists()]

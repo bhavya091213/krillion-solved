@@ -218,3 +218,11 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   158, tiers follow pick share (median share: plankton 1.4%, schooler 0.5%, rare 0.03%, deep cut
   0.0002%), except Krillions, which sit at 0.8%, as popular as a schooler. Kept with the fresh
   games only; not used for play (reading it and replaying would be reading the answer list).
+- [points6-facts](experiments/points6-facts.md): points6 = points5 + fact engine terms as an
+  extra candidate source, ordered by the same DP (fact cull built but switched off: with a
+  partial table and ambiguous names it removed too many real answers). Index slimmed from
+  13-15 GB to about 3 GB. Fold-honest, 16 tries, adaptive: on the 137 fact prompts with engine
+  terms 50.7 -> 73.8 points per round, rounds with something accepted 80% -> 98.5%; pooled dev
+  P(>=500) 5.2% -> 7.2%, mean game 345 -> 363; days 101-156 unchanged (only 7 of 182 prompts
+  get a query). Table v1 at 81%. Ranking prompts have no dev examples and are not yet handled
+  well: the solver still opens with history candidates.

@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import rules_letters as RL
+
 VOWELS = set("aeiou")
 NUMBERS = {"three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 Q_OPEN, Q_CLOSE = "['\"\u201c\u2018]", "['\"\u201d\u2019]"
@@ -50,6 +52,7 @@ def _value(m: re.Match) -> str | None:
 
 
 def parse(text: str) -> list[Rule]:
+    text = RL.parse(text)[1]  # letter-count clauses ("2 letters from the word ...") are not name lengths
     rules = []
     people = bool(PEOPLE.search(text))
     for kind, pat in (("start", START), ("end", END), ("contain", CONTAIN)):

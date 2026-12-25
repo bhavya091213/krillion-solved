@@ -28,12 +28,19 @@ _WR = Path(__file__).resolve().parents[1] / "experiments" / "wordrules"
 if str(_WR) not in sys.path:
     sys.path.append(str(_WR))
 import rules as WR  # noqa: E402  (scripts/experiments/wordrules/rules.py)
+import rules_letters as RL  # noqa: E402  (scripts/live: letter-count rules, all applied literally)
 
 SOFT_FACTOR = 0.1   # lenient sound rules (syllables, rhyme, end sound, silence): keep 10% of the probability
 FAIL_FACTOR = 0.02  # hard-rule failers kept only in the fallback (same factor as points2)
 MIN_PASS = 50       # fewer rule-passing candidates than this: keep failers after the passers
 # spelling core of soft rules that the game does apply literally ("silent B" words contain a B)
 CORE = {"silent": lambda r: [WR.Rule("contain", r.values)], "silent_start": lambda r: [WR.Rule("start", r.values)]}
+
+
+def _hard(term: str, rule) -> bool:
+    if isinstance(rule, RL.LetterRule):
+        return rule.ok(WR.letters(WR.fold(term)))
+    return WR.satisfies(term, rule)
 
 
 @dataclass(frozen=True)
@@ -43,11 +50,13 @@ class RuleSet:
 
     @staticmethod
     def parse(text: str) -> "RuleSet":
-        rules = WR.parse_rules(text)
+        extra, rest = RL.parse(text)
+        rules = WR.parse_rules(rest)
         hard = [r for r in rules if r.kind in WR.LITERAL]
         soft = [r for r in rules if r.kind not in WR.LITERAL]
         for r in soft:
             hard += CORE.get(r.kind, lambda _: [])(r)
+        hard += extra
         return RuleSet(tuple(dict.fromkeys(hard)), tuple(soft))
 
     @property
@@ -65,7 +74,7 @@ class RuleSet:
     def hard_ok(self, strings: list[str]) -> np.ndarray:
         if not self.hard:
             return np.ones(len(strings), bool)
-        return np.array([all(WR.satisfies(s, r) for r in self.hard) for s in strings], bool)
+        return np.array([all(_hard(s, r) for r in self.hard) for s in strings], bool)
 
     def soft_factors(self, strings: list[str]) -> np.ndarray:
         if not self.soft:

@@ -287,3 +287,28 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   not body parts). Popularity replay of the same day: 595, better than 99.76%; reported apart.
 - points6 through solve.py needs `--tries 16`: without it the plan is made for 6 tries (the argparse
   default belongs to another policy). daily_run.py always passes it.
+- Try budget raised from 16 to 48 in solve.py (points5 / points6 / points7, when `--tries` is absent; this
+  replaces the note above) and daily_run.py (`--tries` overrides). Replay of days 101-156: mean game 414 -> 482,
+  P(500+) 16.5% -> 43.7%. play.py now re-plans for the tries that still fit in the round (round_clock.py). See
+  experiments/try-budget.md.
+- Day 163 replayed signed out with 48 tries as a live check, not a first play: 545.
+- Where points go at 16 tries (days 101-156, 182 rounds, loss against a deep cut every round): rounds
+  with an accepted answer among the candidates that was never tried cost 79 points per game; a deep
+  cut or better was among the candidates in 181 of 182 rounds, so vocabulary is not the bottleneck.
+  Of 32 empty rounds, about 21 tried the wrong kind of thing and about 7 ignored a clause. A "bail
+  out to the safest answers" rule for the last tries does not pay (K=2: +0.6 +/- 2.7; K=4: -13.7 +/- 7.0).
+- Kind terms at larger budgets, paired against base under learned adaptive play: at 48 tries pooled
+  dev +12.9 +/- 2.7 mean game (P(>=500) +5.3 points), days 101-156 -0.2 +/- 5.0; forward view
+  (fit <= day 100, score 101-126) +5.4 +/- 5.0. The kind index reaches only 22 of the 182 recent
+  prompts. Decision: on for daily_run.py scored games (points6 only; `--no-kind-terms` turns them
+  off); solve.py's own default is unchanged.
+- Round clock made robust after review: pace is the median of the last five tries, seeded at 0.33 s,
+  so one slow reply no longer shrinks the plan (a 6 s first reply used to cost 61 points per game in
+  simulation; now none).
+- Rule parser: "at least N letters from the word W" (`letters_of`), "has a G in its name" / "without
+  an E" (`contain` / `exclude`) in rules_letters.py. Four dev prompts change parse; none of their
+  accepted answers is culled. The day-163 wording used to parse as a length rule.
+- Day 163, the whole daily command with the final settings (48 tries, kind terms on), recorded as a
+  forced replay and left out of the averages: 545 again (five deep cuts, two rares).
+- Archive days 160-162 are not played yet: day 162's prompts were captured and solved in a dry run.
+

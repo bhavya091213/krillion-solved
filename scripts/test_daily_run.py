@@ -7,7 +7,9 @@ Solver and player are stubs, and every path points into a temporary folder: data
 
 from __future__ import annotations
 
+import ast
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -160,7 +162,7 @@ def test_second_run_adds_no_second_first_play() -> None:
         assert D.main(["today"]) == 0 and D.main(["today", "--pop-replay"]) == 0
         assert [r["kind"] for r in ledger()] == ["first"] and len(commands) == 2
         record = ledger()[0]
-        assert record["score"] == 425 and record["name"] == f"day-{DAY}-first" and record["tries_budget"] == 16
+        assert record["score"] == 425 and record["name"] == f"day-{DAY}-first" and record["tries_budget"] == D.TRIES
         assert D.main(["today", "--force"]) == 0
         assert [r["forced"] for r in ledger()] == [False, True] and ledger()[0] == record
         assert ledger()[1]["name"] == f"day-{DAY}-first-2"
@@ -172,8 +174,8 @@ def test_kinds_stay_apart() -> None:
         assert D.main(["today", "--pop-replay"]) == 0
         assert [(r["kind"], r["policy"]) for r in ledger()] == [("first", "points6"), ("pop-replay", "pop")]
         blind = commands[0]
-        assert all(c[c.index("--tries") + 1] == "16" for c in commands)  # solver and player share one budget
-        assert all(r["tries_budget"] == r["solver_options"]["tries"] == 16 for r in ledger())
+        assert all(c[c.index("--tries") + 1] == str(D.TRIES) for c in commands)  # solver and player share one budget
+        assert all(r["tries_budget"] == r["solver_options"]["tries"] == D.TRIES for r in ledger())
         assert "--replies" not in blind and not any("popularity" in part for part in blind)
         assert "--adaptive" in commands[1] and "--signed-out" in commands[1] and "--adaptive" not in commands[3]
         text = L.report(ledger())
@@ -190,12 +192,80 @@ def test_kinds_stay_apart() -> None:
         pass
 
 
+def test_tries_option_reaches_solver_player_and_ledger() -> None:
+    with sandbox() as (root, commands):
+        assert D.main(["today", "--pop-replay", "--tries", "16"]) == 0
+        assert len(commands) == 4 and all(c[c.index("--tries") + 1] == "16" for c in commands)
+        assert all(r["tries_budget"] == r["solver_options"]["tries"] == 16 for r in ledger())
+    for bad in ("0", "-3", "x"):
+        try:
+            D.parse_args(["today", "--tries", bad])
+            raise AssertionError(f"--tries {bad} accepted")
+        except SystemExit:
+            pass
+
+
+def test_import_budget() -> None:
+    """A round lost after 17 rejections (16 tries and the page's own submit) ends there in an old, untagged game;
+    tagged games need no guess about it; --tries given wins."""
+    lost = [submit(None) for _ in range(17)] + [submit(None, 100, "krillion")]
+    old = [r for r in game(tagged=False, complete=False) if not r["url"].endswith("/submit")]
+    end = [r for r in game() if r["url"].endswith("/complete")]
+    ids = [p["id"] for p in L.played_game(old)["prompts"]]
+    for argv, replies, budget, winner in ((["today"], old + lost + end, 16, 1),
+                                          (["today", "--tries", "48"], old + lost + end, 48, 0)):
+        with sandbox():
+            (D.LIVE_DIR / f"day-{DAY}-first.replies.json").write_text(json.dumps(replies), encoding="utf-8")
+            assert D.main(argv) == 0
+            record = ledger()[0]
+            assert record["imported"] and record["tries_budget"] == budget
+            assert [bool(t) for t in record["tiers"]] == [k == winner for k in range(len(ids))], record["tiers"]
+    with sandbox():
+        (D.LIVE_DIR / f"day-{DAY}-first.replies.json").write_text(json.dumps(game()), encoding="utf-8")
+        assert D.main(["today"]) == 0 and ledger()[0]["tries_budget"] == D.TRIES
+
+
+def test_kind_terms_only_for_points6() -> None:
+    saved = {name: os.environ.get(name) for name in D.KIND_TERMS_ENV}
+    try:
+        for argv, on in (([], True), (["--no-kind-terms"], False), (["--policy", "points7"], False),
+                         (["--policy", "points5"], False)):
+            for name in D.KIND_TERMS_ENV:
+                os.environ[name] = "0"  # a value left in the shell must not decide
+            with sandbox():
+                assert D.main(["today", *argv]) == 0
+                assert [os.environ.get(n) for n in D.KIND_TERMS_ENV] == ["1" if on else None] * 2, argv
+                assert all((n in ledger()[0]["solver_options"]) == on for n in D.KIND_TERMS_ENV)
+                text = (D.LIVE_DIR / f"day-{DAY}.daily.log").read_text(encoding="utf-8")
+                assert text.count("kind terms") == 1 and f"kind terms {'on' if on else 'off'}" in text
+    finally:
+        for name, value in saved.items():
+            os.environ.pop(name, None)
+            if value is not None:
+                os.environ[name] = value
+
+
+def test_solver_default_is_the_daily_budget() -> None:
+    """solve.py without --tries plans for the budget daily_run.py plays (read from the source: importing it loads
+    the whole solver)."""
+    tree = ast.parse((Path(D.__file__).parent / "live" / "solve.py").read_text(encoding="utf-8"))
+    names = ("DAILY_TRIES", "POP_TRIES", "OLD_TRIES", "default_tries")
+    keep = [n for n in tree.body if getattr(n, "name", None) in names
+            or (isinstance(n, ast.Assign) and n.targets[0].id in names)]
+    scope: dict = {}
+    exec(compile(ast.Module(keep, []), "solve.py", "exec"), scope)
+    assert D.TRIES == 48
+    assert {p: scope["default_tries"](p) for p in ("points5", "points6", "points7", "pop", "points3")} == {
+        "points5": 48, "points6": 48, "points7": 48, "pop": 16, "points3": 6}
+
+
 def test_first_play_made_by_hand_is_recorded_not_replayed() -> None:
     with sandbox() as (_, commands):
         path = D.LIVE_DIR / f"day-{DAY}-first.replies.json"
         path.write_text(json.dumps(game(tagged=False)), encoding="utf-8")
         assert D.main(["today"]) == 0
         assert commands == [] and ledger()[0]["imported"] and ledger()[0]["score"] == 425
+        assert ledger()[0]["tries_budget"] == 16
     with sandbox() as (_, commands):  # a game of another day under this name is an error, not a result
         path = D.LIVE_DIR / f"day-{DAY}-first.replies.json"
         path.write_text(json.dumps(game(day=DAY - 1)), encoding="utf-8")

@@ -21,6 +21,7 @@ sys.path.insert(0, str(HERE))
 sys.path.append(str(HERE / "live"))
 import play  # noqa: E402
 import points3_adaptive_play as AP  # noqa: E402
+from round_clock import ROUND_S, RoundClock  # noqa: E402
 
 ROOT = HERE.parent
 OUT = ROOT / "data" / "live" / "tests"
@@ -569,6 +570,175 @@ def test_unreadable_and_missing_replies_leave_a_stub() -> None:
     other.url = "https://krillion.io/api/announcements/current"
     rec._on_response(Resp(other, ValueError("not JSON")))
     assert len(rec.replies) == 2
+
+
+def paced_path(prep: dict, pace: float, clock_aware: bool = True,
+               stall: dict[int, float] | None = None) -> tuple[list[str], list[int]]:
+    """Answers typed in one 25-second round at `pace` seconds per try, all rejected, and the fits passed on.
+    stall: {try index: seconds that try takes instead}."""
+    import points5_adaptive_play as AP5
+    adaptive = play.Adaptive({"p1": prep}, int(prep["tries"]), None, AP5)
+    clock, now, out, fits = RoundClock(), 100.0, [], []
+    while now < 100.0 + ROUND_S:
+        clock.seen("p1", now)
+        fits.append(clock.fit("p1", now))
+        answer = adaptive.next("p1", len(out), [], fits[-1] if clock_aware else None)
+        if answer is None:
+            break
+        clock.sent("p1", now)
+        out.append(answer)
+        now += (stall or {}).get(len(out) - 1, pace)
+    assert "p1" not in adaptive.fallback or len(out) == int(prep["tries"])
+    return out, fits
+
+
+def test_round_clock() -> None:
+    clock = RoundClock()
+    assert clock.fit("p1", 50.0) == 69  # nothing measured: 23 s at the usual 0.33 s
+    clock.seen("p1", 50.0)
+    clock.seen("p1", 60.0)  # only the first sight of the box starts the clock
+    for k in range(3):
+        clock.sent("p1", 50.0 + k)
+    assert clock.try_seconds() == 0.33 and clock.fit("p1", 52.3) == 62  # two slow tries: only their time is gone
+    assert clock.fit("p1", 53.0) == 20  # the third is known before the fourth try goes in
+    clock.sent("p1", 53.0)
+    assert clock.try_seconds() == 1.0 and clock.fit("p1", 53.0) == 20
+    clock.sent("p2", 80.0)  # the gap between two rounds is not a time per try
+    assert clock.try_seconds() == 1.0 and clock.fit("p2", 80.0) == 23  # but a slow site's pace carries over
+    assert clock.fit("p1", 74.0) == 0 and clock.fit("p1", 99.0) == 0
+    for k in range(3):
+        clock.sent("p2", 80.1 + 0.1 * k)
+    assert clock.try_seconds() == 0.3  # never below the floor, and a site that is fast again is believed
+
+
+def test_one_stall_does_not_shrink_the_plan() -> None:
+    """One reply of 1.5, 3 or 6 s anywhere in a round: fit stays at or above the planned tries left whenever they
+    fit at the usual pace, and the next round opens as if nothing had happened."""
+    pace, budget = 0.33, 48
+    for slow in (1.5, 3.0, 6.0):
+        for at in (0, 1, 7, 30, 46):
+            clock, now, checked = RoundClock(), 0.0, 0
+            for k in range(budget):
+                clock.seen("p1", now)
+                fit, true = clock.fit("p1", now), int((23.0 - now) / pace + 1e-6)
+                assert fit >= min(budget - k, true), (slow, at, k, fit, true)
+                checked += true >= budget - k
+                clock.sent("p1", now)
+                now += slow if k == at else pace
+            assert checked >= at + 1
+            clock.seen("p2", 100.0)
+            assert clock.fit("p2", 100.0) == RoundClock().fit("p2", 100.0) == 69
+
+
+def test_slow_site_is_recognised() -> None:
+    for pace in (0.8, 1.5):
+        clock = RoundClock()
+        clock.seen("p1", 0.0)
+        for k in range(8):
+            fit, true = clock.fit("p1", k * pace), int((23.0 - k * pace) / pace + 1e-6)
+            assert fit == true if k >= 3 else fit > true, (pace, k, fit, true)
+            clock.sent("p1", k * pace)
+        clock.seen("p2", 100.0)
+        assert clock.fit("p2", 100.0) == int(23.0 / pace + 1e-6)  # known from the start of the next round
+
+
+def test_clock_not_binding_changes_nothing() -> None:
+    """While all 48 tries fit, at the measured pace and after one stall: the same guesses in the same order as without
+    a clock, for points5 and points6 rounds, in src mode and in learned mode (the live one, dev-only update model)."""
+    paths = {}
+    for mode in ("src", "learned"):
+        for name, prep in (("p5", points5_prep(1)), ("p6", {**points5_prep(2), "src6": np.zeros(N_ROWS, np.int8)})):
+            prep = {**prep, "tries": 48, "mode": mode}
+            plain, _ = paced_path(prep, 0.33, clock_aware=False)
+            paths[mode, name] = plain
+            for stall in (None, {0: 1.5}, {0: 6.0}, {20: 6.0}):
+                aware, fits = paced_path(prep, 0.33, stall=stall)
+                assert aware == plain and len(aware) == 48, (mode, name, stall)
+                assert all(f >= 48 - k for k, f in enumerate(fits))
+    assert all(paths["src", n] != paths["learned", n] for n in ("p5", "p6"))  # the two modes really differ
+    g = AP.next_guess({**AP.start_from({**synthetic_prep(3)}, "src"), "fit": 99}, None)
+    assert g == synthetic_prep(3)["answers"][rejected_path(synthetic_prep(3))[0]]
+
+
+def test_fixed_list_plays_its_safe_end_on_the_last_try() -> None:
+    options = [f"g{k}" for k in range(6)]
+    assert play.fixed_guess(options, ["g0"], 6, None) == play.fixed_guess(options, ["g0"], 6, 2) == "g1"
+    assert play.fixed_guess(options, ["g0"], 6, 1) == play.fixed_guess(options, ["g0"], 6, 0) == "g5"
+    assert play.fixed_guess(options, ["g0"], 4, 1) == "g3"  # the end within the budget
+    assert play.fixed_guess(options, ["g0", "g5"], 6, 0) == "g4" and play.fixed_guess(options, options, 6, 0) is None
+    adaptive = play.Adaptive({}, 6, None, AP)
+    assert [adaptive.next("p1", k, options, fit) for k, fit in enumerate((5, 2, 1, 0))] == ["g0", "g1", "g5", "g4"]
+    real = play.RoundClock.fit
+    play._click_if_visible = lambda *a, **k: False
+    try:
+        for safe_tail, expected in ((True, ["g0", "g1", "g5", "g4"]), (False, ["g0", "g1", "g2", "g3"])):
+            left = iter((3, 2, 1, 0))
+            play.RoundClock.fit = lambda self, rid, now: next(left)
+            rounds = [dict(id="p1", text="Name a thing", accepted={expected[-1]})]
+            rec = FakeRecorder(rounds)
+            page = FakePage(rounds, rec)
+            typed = play.play(page, rec, {"p1": options}, 6, None, safe_tail=safe_tail)
+            assert [t["answer"] for t in typed] == expected, typed
+    finally:
+        play.RoundClock.fit = real
+
+
+def test_clock_binding_replans_for_what_fits() -> None:
+    """With `fit` tries left the guess is the one a plan made for exactly that budget gives, not a cut-off plan."""
+    import points5_adaptive_play as AP5
+    for ext in ({}, {"src6": np.zeros(N_ROWS, np.int8)}):
+        prep = {**points5_prep(1), "tries": 48, "mode": "src", "ok": np.ones(N_ROWS, bool), **ext}
+        differs = 0
+        for fit in (1, 5, 12):
+            state = AP5.start_from(prep, "src")
+            AP5.next_guess(state, None)
+            for _ in range(3):
+                AP5.next_guess(state, "rejected")
+            small = {**state, "used": state["used"].copy(), "rej": list(state["rej"]), "tries": len(state["rej"]) + 1 + fit}
+            long = {**state, "used": state["used"].copy(), "rej": list(state["rej"])}
+            state["fit"] = fit
+            guess = AP5.next_guess(state, "rejected")
+            assert guess == AP5.next_guess(small, "rejected")
+            differs += guess != AP5.next_guess(long, "rejected")
+        assert differs  # the smaller budget really changes the plan
+        first = AP5.start_from(prep, "src")
+        first["fit"] = 5  # known before the first try (the pace of earlier rounds)
+        only5 = P3plan(first, 5)
+        assert AP5.next_guess(first, None) == first["answers"][only5]
+
+
+def P3plan(state: dict, tries: int) -> int:
+    import points3_adaptive_core as AC
+    pr = state["pr"]
+    return AC.plan(pr, pr.a, np.zeros(len(pr.a), bool), tries, 1, None)[0]
+
+
+def test_clock_never_stops_an_open_round() -> None:
+    """A slow round keeps typing until the round ends, also inside the safety margin; the budget still holds."""
+    prep = {**points5_prep(1), "tries": 48, "mode": "src"}
+    out, fits = paced_path(prep, 1.05)
+    assert len(out) == len(set(out)) == 24 and fits[-1] == 0 and fits[3] == 18
+    fast, _ = paced_path({**prep, "tries": 6}, 0.33)
+    assert len(fast) == 6
+
+
+def test_rule_keep_when_the_plan_shrinks() -> None:
+    st = AP.start_from({**synthetic_prep(1), "tries": 58}, "src")  # 55 rows pass the rules: too few for 58 tries
+    assert st["rk"] is None and AP.rule_keep(st, 58) is None
+    st["fit"] = 20
+    keep = AP.rule_keep(st, AP.tries_left(st))
+    assert AP.tries_left(st) == 20 and keep is not None and not keep[:N_FAIL].any()
+    st["fit"] = 0
+    assert AP.tries_left(st) == 1
+
+
+def test_play_passes_the_clock_on() -> None:
+    """play() hands the re-planner a fit, and records it per try."""
+    path = OUT / "play_adaptive.48.adaptive.npz"
+    AP.dump({"p1": {**synthetic_prep(4), "tries": 48}}, path)
+    _, typed, adaptive = run([dict(id="p1", text="Name a thing", accepted=set())], {"p1": []}, path, None)
+    assert len(typed) == 48 and all(0 <= t["fit"] <= 76 for t in typed)
+    assert adaptive.states["p1"]["fit"] == typed[-1]["fit"]
 
 
 def test_signed_out_game_ends_without_reveal() -> None:

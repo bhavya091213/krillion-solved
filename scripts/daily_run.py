@@ -35,7 +35,12 @@ SCRIPTS = Path(__file__).resolve().parent
 USER_AGENT = "krillion-research/0.1"
 POLICIES = ("points5", "points6", "points7")
 SOLVER_ENV = ("KRILLION_KIND", "KRILLION_FACT_KINDS", "POINTS6_KIND_TERMS")  # opt-in switches worth recording
-TRIES = 16
+TRIES = 48  # default budget per round for the solver and the player; --tries overrides it
+UNTAGGED_TRIES = 16  # budget of the hand-played games from before play.py wrote each reply's round
+# Kind terms (Wikipedia category members, Wikidata classes, medical lists) are on for scored games: at 48 tries
+# they add +12.9 +/- 2.7 points per game on pooled dev and -0.2 +/- 5.0 on days 101-156 (try-budget.md)
+KIND_TERMS_ENV = ("KRILLION_FACT_KINDS", "POINTS6_KIND_TERMS")
+KIND_TERMS_POLICY = "points6"  # points7 would score these terms with the fact model, which was not fitted for them
 FULL_MARGIN = timedelta(minutes=15)  # solving plus playing
 PLAY_MARGIN = timedelta(minutes=8)  # playing only
 SOLVE_TIMEOUT_S = 45 * 60
@@ -104,8 +109,22 @@ def play_name(base: str, ledger: list[dict]) -> str:
     return next(n for n in (base, *(f"{base}-{k}" for k in range(2, 1000))) if n not in taken)
 
 
-def solver_options() -> dict:
-    return {"adaptive": "learned", "tries": TRIES, **{k: os.environ[k] for k in SOLVER_ENV if k in os.environ}}
+def apply_kind_terms(wanted: bool, policy: str) -> str:
+    """Set (or clear) the kind-term switches for the solver and player subprocesses, which inherit them. A value
+    already in the environment is replaced. Returns the setting in words, for the log."""
+    on = wanted and policy == KIND_TERMS_POLICY
+    for name in KIND_TERMS_ENV:
+        if on:
+            os.environ[name] = "1"
+        else:
+            os.environ.pop(name, None)
+    if on:
+        return "kind terms on"
+    return "kind terms off (--no-kind-terms)" if not wanted else f"kind terms off (only {KIND_TERMS_POLICY} uses them)"
+
+
+def solver_options(tries: int) -> dict:
+    return {"adaptive": "learned", "tries": tries, **{k: os.environ[k] for k in SOLVER_ENV if k in os.environ}}
 
 
 def solve_stem(day: int, policy: str, forced: bool, ledger: list[dict]) -> str:
@@ -117,9 +136,9 @@ def solve_stem(day: int, policy: str, forced: bool, ledger: list[dict]) -> str:
 
 def make_record(day: int, date: str | None, kind: str, policy: str, options: dict, name: str, result: dict,
                 files: list[str], commit: str | None, started: str | None, finished: str, forced: bool,
-                imported: bool = False) -> dict:
+                tries: int, imported: bool = False) -> dict:
     return {"day": day, "date": date, "kind": kind, "policy": policy, "solver_options": options, "commit": commit,
-            "tries_budget": TRIES, **result, "started": started, "finished": finished, "forced": forced,
+            "tries_budget": tries, **result, "started": started, "finished": finished, "forced": forced,
             "imported": imported, "attempt": 1, "retry": False, "status": "finished", "name": name, "files": files}
 
 
@@ -129,7 +148,7 @@ def started_record(ledger: list[dict], day: int, date: str | None, kind: str, po
     forced = L.find_play(ledger, day, (kind,)) is not None
     earlier = [r for r in L.unfinished_plays(ledger, day) if r["kind"] == kind and r["forced"] == forced]
     return {"day": day, "date": date, "kind": kind, "policy": policy, "solver_options": options, "commit": commit,
-            "tries_budget": TRIES, "score": None, "tiers": [], "tries_used": [], "better_than": None,
+            "tries_budget": options["tries"], "score": None, "tiers": [], "tries_used": [], "better_than": None,
             "started": stamp(utc_now()), "finished": None, "forced": forced, "imported": False,
             "attempt": len(earlier) + 1, "retry": bool(earlier), "status": L.STARTED, "name": name, "files": files}
 
@@ -189,11 +208,11 @@ def stem_for(day: int, policy: str, forced: bool) -> str:
     return stem
 
 
-def solve(day: int, policy: str, log: RunLog, forced: bool = False) -> tuple[Path, Path]:
+def solve(day: int, policy: str, log: RunLog, tries: int, forced: bool = False) -> tuple[Path, Path]:
     """Blind solve: the solver gets the prompts file and nothing else about the day."""
     stem = stem_for(day, policy, forced)
     command = ["scripts/live/solve.py", "--prompts", f"data/live/{stem}.json", "--policy", policy,
-               "--adaptive", "learned", "--tries", str(TRIES)]
+               "--adaptive", "learned", "--tries", str(tries)]
     started = time.time()
     code = run_logged(command, log, SOLVE_TIMEOUT_S)
     outputs = (LIVE_DIR / f"{stem}.{policy}.guesses.json", LIVE_DIR / f"{stem}.{policy}.adaptive.npz")
@@ -201,10 +220,10 @@ def solve(day: int, policy: str, log: RunLog, forced: bool = False) -> tuple[Pat
     return outputs
 
 
-def solve_popularity(day: int, replies: Path, log: RunLog, forced: bool = False) -> Path:
+def solve_popularity(day: int, replies: Path, log: RunLog, tries: int, forced: bool = False) -> Path:
     stem = stem_for(day, "pop", forced)
     command = ["scripts/live/solve.py", "--prompts", f"data/live/{stem}.json", "--policy", "pop",
-               "--replies", str(replies), "--tries", str(TRIES)]
+               "--replies", str(replies), "--tries", str(tries)]
     started = time.time()
     code = run_logged(command, log, SOLVE_TIMEOUT_S)
     guesses = LIVE_DIR / f"{stem}.pop.guesses.json"
@@ -256,14 +275,14 @@ def keep_inputs(name: str, inputs: tuple[Path, ...]) -> tuple[Path, ...]:
     return tuple(copies)
 
 
-def read_result(day: int, name: str) -> dict | None:
+def read_result(day: int, name: str, tries: int = TRIES) -> dict | None:
     """The result of a finished play of this day, or None if there is no finished game in its replies file."""
     replies = fresh.read_json(LIVE_DIR / f"{name}.replies.json")
     if replies is None or not L.is_complete(replies):
         return None
     if L.played_day(replies) != day:
         raise DailyRunError(f"{name}.replies.json is a game of day {L.played_day(replies)}, not day {day}; not recorded")
-    return L.compute_result(replies, [p["id"] for p in L.played_game(replies)["prompts"]], TRIES)
+    return L.compute_result(replies, [p["id"] for p in L.played_game(replies)["prompts"]], tries)
 
 
 def play_files(name: str, inputs: tuple[Path, ...]) -> list[str]:
@@ -290,7 +309,7 @@ def recover_finished(day: int, log: RunLog) -> list[dict]:
     """Record the games that ended although the run died before writing their result."""
     recovered = []
     for begun in L.unfinished_plays(L.load_ledger(RUNS_PATH), day):
-        result = read_result(day, begun["name"])
+        result = read_result(day, begun["name"], begun["tries_budget"])
         if result is not None:
             recovered.append(finish_record(begun["name"], result, written_at(begun["name"])))
             log("recorded a finished play that a stopped run had left; " + describe(recovered[-1]))
@@ -309,13 +328,14 @@ def play_and_record(day: int, date: str | None, kind: str, policy: str, base_nam
     name = play_name(base_name, ledger)
     move_aside(name, log)
     kept = keep_inputs(name, inputs)
-    command = ["scripts/play.py", *source_args, "--guesses", str(kept[0]), "--tries", str(TRIES), "--name", name]
+    command = ["scripts/play.py", *source_args, "--guesses", str(kept[0]), "--tries", str(options["tries"]),
+               "--name", name]
     if len(inputs) > 1:
         command += ["--adaptive", str(kept[1])]
     begun = started_record(ledger, day, date, kind, policy, options, name, [p.name for p in kept], git_commit())
     L.write_json_atomic(RUNS_PATH, L.with_record(ledger, begun))
     code = run_logged(command, log, PLAY_TIMEOUT_S)
-    result = read_result(day, name)
+    result = read_result(day, name, options["tries"])
     if result is None:
         raise DailyRunError(f"the game {name} did not finish (play.py exit code {code}); it stays in the ledger as "
                             "started, and the next run plays again, marked as a retry")
@@ -331,11 +351,16 @@ def describe(record: dict) -> str:
             f"tiers {record['tiers']}, tries {record['tries_used']}")
 
 
-def import_unrecorded(day: int, date: str | None, kind: str, policy: str, name: str, log: RunLog) -> dict | None:
-    """Record a finished first play made by hand (files present, not in the ledger) instead of playing over it."""
+def import_unrecorded(day: int, date: str | None, kind: str, policy: str, name: str, log: RunLog,
+                      tries: int | None) -> dict | None:
+    """Record a finished first play made by hand (files present, not in the ledger) instead of playing over it.
+    tries: the budget given with --tries; None = TRIES, or UNTAGGED_TRIES for replies without rounds."""
     ledger = L.load_ledger(RUNS_PATH)
     known = L.find_play(ledger, day, (kind,)) or any(r["name"] == name for r in ledger)
-    result = None if known else read_result(day, name)
+    if tries is None:
+        tagged = L.rounds_tagged(fresh.read_json(LIVE_DIR / f"{name}.replies.json") or [])
+        tries = TRIES if tagged else UNTAGGED_TRIES
+    result = None if known else read_result(day, name, tries)
     if result is None:
         return None
     # its own copies of the solver's files if it has them, else the day's
@@ -343,7 +368,8 @@ def import_unrecorded(day: int, date: str | None, kind: str, policy: str, name: 
     stem = next((s for s in stems if (LIVE_DIR / f"{s}.guesses.json").exists()), stems[1])
     inputs = tuple(LIVE_DIR / f"{stem}.{part}" for part in SOLVER_PARTS)
     record = make_record(day, date, kind, policy, {"note": "played by hand, options not recorded"}, name, result,
-                         play_files(name, inputs), None, None, written_at(name), forced=False, imported=True)
+                         play_files(name, inputs), None, None, written_at(name), forced=False, tries=tries,
+                         imported=True)
     L.write_json_atomic(RUNS_PATH, L.with_record(ledger, record))
     log("recorded the first play already made by hand; " + describe(record))
     return record
@@ -373,6 +399,7 @@ def run_today(args: argparse.Namespace) -> int:
         today = fetch_today()
         LIVE_DIR.mkdir(parents=True, exist_ok=True)
         log = RunLog(today["dayNumber"])
+        log(f"policy {args.policy}, {args.tries} tries, " + apply_kind_terms(not args.no_kind_terms, args.policy))
         return logged(log, lambda: today_steps(args, today, log))
 
 
@@ -387,16 +414,16 @@ def today_steps(args: argparse.Namespace, today: dict, log: RunLog) -> int:
         log(f"day {day} already has a first play (score {known['score']}); nothing to do (--force plays again)")
         keep_fresh(day, date, "daily", log)
         return 0
-    first = import_unrecorded(day, date, "first", args.policy, f"day-{day}-first", log)
+    first = import_unrecorded(day, date, "first", args.policy, f"day-{day}-first", log, args.given_tries)
     if first is None or args.force:
         check_time_left(today["resetsAt"], utc_now(), FULL_MARGIN)
-        inputs = solve(day, args.policy, log, args.force)
+        inputs = solve(day, args.policy, log, args.tries, args.force)
         check_time_left(today["resetsAt"], utc_now(), PLAY_MARGIN)
         first = play_and_record(day, date, "first", args.policy, f"day-{day}-first", inputs,
-                                ["daily", "--signed-out"], log, solver_options())
+                                ["daily", "--signed-out"], log, solver_options(args.tries))
     fresh.add(day, date, "daily")
     if args.pop_replay:
-        replay_by_popularity(today, first, log, args.force)
+        replay_by_popularity(today, first, log, args.tries, args.force)
         fresh.add(day, date, "daily")
     return 0
 
@@ -406,18 +433,18 @@ def dry_run_today(args: argparse.Namespace, day: int, log: RunLog) -> int:
     if not args.force and (known or read_result(day, f"day-{day}-first") is not None):
         log(f"day {day} was already played; dry run stops here")
         return 0
-    solve(day, args.policy, log, args.force)
+    solve(day, args.policy, log, args.tries, args.force)
     log("dry run: solved, not played")
     return 0
 
 
-def replay_by_popularity(today: dict, first: dict, log: RunLog, forced: bool) -> None:
+def replay_by_popularity(today: dict, first: dict, log: RunLog, tries: int, forced: bool) -> None:
     day = today["dayNumber"]
     check_time_left(today["resetsAt"], utc_now(), PLAY_MARGIN)
-    guesses = solve_popularity(day, LIVE_DIR / f"{first['name']}.replies.json", log, forced)
+    guesses = solve_popularity(day, LIVE_DIR / f"{first['name']}.replies.json", log, tries, forced)
     check_time_left(today["resetsAt"], utc_now(), PLAY_MARGIN)
     play_and_record(day, today["date"], "pop-replay", "pop", f"day-{day}-pop", (guesses,),
-                    ["daily", "--signed-out"], log, {"tries": TRIES, "popularity_from": first["name"]})
+                    ["daily", "--signed-out"], log, {"tries": tries, "popularity_from": first["name"]})
 
 
 def archive_payload(url: str, status: int, body: object, day: int) -> dict | None:
@@ -475,6 +502,7 @@ def run_archive(args: argparse.Namespace, capture: Callable[[int], dict] = captu
     with run_lock():
         LIVE_DIR.mkdir(parents=True, exist_ok=True)
         log = RunLog(args.day)
+        log(f"policy {args.policy}, {args.tries} tries, " + apply_kind_terms(not args.no_kind_terms, args.policy))
         return logged(log, lambda: archive_steps(args, capture, log))
 
 
@@ -494,17 +522,17 @@ def archive_steps(args: argparse.Namespace, capture: Callable[[int], dict], log:
             log(f"day {day} was already played; dry run stops here")
             return 0
         date = L.played_game(fresh.read_json(LIVE_DIR / f"{name}.replies.json")).get("date")
-        record = import_unrecorded(day, date, "archive-first", args.policy, name, log)
+        record = import_unrecorded(day, date, "archive-first", args.policy, name, log, args.given_tries)
     else:
         payload = capture(day)
         date = payload.get("date")
         write_prompts(f"day-{day}", to_prompts_file(payload["prompts"]))
-        inputs = solve(day, args.policy, log)
+        inputs = solve(day, args.policy, log, args.tries)
         if args.dry_run:
             log("dry run: solved, not played")
             return 0
         record = play_and_record(day, date, "archive-first", args.policy, name, inputs,
-                                 ["archive", "--game", str(day)], log, solver_options())
+                                 ["archive", "--game", str(day)], log, solver_options(args.tries))
     fresh.add(day, date, "archive")
     require_reveal(day, record["name"])
     return 0
@@ -513,6 +541,13 @@ def archive_steps(args: argparse.Namespace, capture: Callable[[int], dict], log:
 def run_report(args: argparse.Namespace) -> int:
     print(L.report(L.load_ledger(RUNS_PATH)))
     return 0
+
+
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -528,8 +563,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for sub in (today, archive):
         sub.add_argument("--dry-run", action="store_true", help="solve but do not play")
         sub.add_argument("--policy", choices=POLICIES, default="points6")
+        sub.add_argument("--tries", type=positive, default=None, help=f"budget per round (default {TRIES})")
+        sub.add_argument("--no-kind-terms", action="store_true",
+                         help="solve without the kind index terms (only points6 uses them)")
     commands.add_parser("report", help="print the ledger").set_defaults(run=run_report)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command != "report":
+        args.given_tries, args.tries = args.tries, args.tries or TRIES
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

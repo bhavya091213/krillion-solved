@@ -123,6 +123,24 @@ def load(path) -> dict:
     return out
 
 
+def tries_left(state: dict) -> int:
+    """Tries to plan for: the budget not yet used, or fewer when the caller says fewer still fit in the round.
+
+    state["fit"] (optional, set by play.py before each call) is how many more tries the clock allows. It only ever
+    shrinks the plan, and never below one: while the round is open, one more try costs nothing."""
+    left, fit = state["tries"] - len(state["rej"]), state.get("fit")
+    return left if fit is None else min(left, max(1, int(fit)))
+
+
+def rule_keep(state: dict, left: int) -> np.ndarray | None:
+    """The rows a plan may use (None = all): the round's own rule mask. A plan cut short by the clock may have
+    enough rule-passing rows left where the full budget had not."""
+    if state["rk"] is not None or left >= state["tries"] - len(state["rej"]):
+        return state["rk"]
+    ok = state["pr"].ok
+    return ok if (not ok.all() and int((ok & ~state["used"]).sum()) >= left) else None
+
+
 def next_guess(state: dict, last_reply) -> str | None:
     """The next answer string to submit, or None when the round is over (accepted, or out of tries).
 
@@ -148,7 +166,8 @@ def next_guess(state: dict, last_reply) -> str | None:
         cand = np.flatnonzero(~used)
         a_now = pr.a.copy()
         a_now[cand] = state["upd"](pr, state["rej"], cand)
-        seq = AC.plan(pr, a_now, used, state["tries"] - k, 1, state["rk"])
+        left = tries_left(state)
+        seq = AC.plan(pr, a_now, used, left, 1, rule_keep(state, left))
     if not seq:
         state["done"] = True
         return None

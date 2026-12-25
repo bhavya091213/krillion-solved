@@ -12,7 +12,8 @@ stays open (the answer was not accepted) the next guess is tried, up to
 
 --adaptive re-plans each round's next guess after every rejection (solve.py --policy points3 --adaptive src,
 or solve.py --policy points5, whose file is played with points5_adaptive_play); a round without usable adaptive
-data plays the fixed list.
+data plays the fixed list. Each re-plan is made for the tries that still fit in the round (round_clock.py), so a
+slow site shortens the plan instead of cutting off its safe end.
 
 Playing the daily dive uses up that day's game on the signed-in account.
 
@@ -37,6 +38,7 @@ from playwright.sync_api import Page, Request, Response, Route, sync_playwright
 from common import ROOT, SITE
 from daily_ledger import write_json_atomic
 from dive import INPUT_SELECTOR, PROGRESS_BUTTONS, _click_if_visible, _quietly, choose_archive_day
+from round_clock import RoundClock
 from session import signed_in_context
 
 LIVE_DIR = ROOT / "data" / "live"
@@ -182,6 +184,15 @@ def guesses_for(prompt: dict, guesses: dict[str, list[str]]) -> list[str]:
     return guesses.get(prompt["id"]) or by_text.get(normalise(prompt["text"])) or []
 
 
+def fixed_guess(options: list[str], done: list[str], tries: int, fit: int | None) -> str | None:
+    """The next unused guess of a solver's fixed list. The list ends in its safe answers, so when the clock (fit)
+    leaves one more try, the last unused guess within the budget is played instead of the next one."""
+    unused = [o for o in options[:tries] if o not in done] or [o for o in options if o not in done]
+    if not unused:
+        return None
+    return unused[-1] if fit is not None and fit <= 1 else unused[0]
+
+
 class Adaptive:
     """Per-round adaptive guesses from solve.py --adaptive (scripts/live/points3_adaptive_play.py).
 
@@ -204,18 +215,18 @@ class Adaptive:
             return prompt["id"]
         return self.by_text.get(normalise(prompt["text"]), prompt["id"])
 
-    def _fixed(self, rid: str, options: list[str], why: str) -> str | None:
+    def _fixed(self, rid: str, options: list[str], why: str, fit: int | None) -> str | None:
         if rid not in self.fallback:
             self.fallback.add(rid)
             print(f"{rid}: adaptive off for this round ({why}); using the fixed guesses", flush=True)
-        done = self.typed.setdefault(rid, [])
-        return next((o for o in options if o not in done), None)
+        return fixed_guess(options, self.typed.setdefault(rid, []), self.tries, fit)
 
-    def next(self, rid: str, index: int, options: list[str]) -> str | None:
+    def next(self, rid: str, index: int, options: list[str], fit: int | None = None) -> str | None:
+        """fit: how many more tries the round's clock allows (None = no limit)."""
         if index >= self.tries:
             return None
         if rid in self.fallback or rid not in self.preps:
-            answer = self._fixed(rid, options, "no prepared data")
+            answer = self._fixed(rid, options, "no prepared data", fit)
         else:
             try:
                 st = self.states.get(rid)
@@ -223,18 +234,20 @@ class Adaptive:
                     prep = self.preps[rid]
                     mode = self.mode or str(prep.get("mode", "src"))
                     st = self.states[rid] = self.AP.start_from({**prep, "tries": self.tries}, mode)
+                if fit is not None:
+                    st["fit"] = fit
                 answer = self.AP.next_guess(st, None if index == 0 else "rejected")
             except Exception as exc:  # never crash mid-game: finish the round with the fixed list
-                answer = self._fixed(rid, options, f"{type(exc).__name__}: {exc}")
+                answer = self._fixed(rid, options, f"{type(exc).__name__}: {exc}", fit)
             else:
                 done = self.typed.get(rid, [])
                 if answer is None:  # re-planner gave up with tries left: keep going with the fixed list
                     if any(o not in done for o in options):
-                        answer = self._fixed(rid, options, "re-planner stopped with tries left")
+                        answer = self._fixed(rid, options, "re-planner stopped with tries left", fit)
                 elif not isinstance(answer, str) or not answer:
-                    answer = self._fixed(rid, options, f"re-planner answer {answer!r} is not a non-empty string")
+                    answer = self._fixed(rid, options, f"re-planner answer {answer!r} is not a non-empty string", fit)
                 elif answer in done:
-                    answer = self._fixed(rid, options, f"re-planner repeated {answer!r}")
+                    answer = self._fixed(rid, options, f"re-planner repeated {answer!r}", fit)
         if answer is not None:
             self.typed.setdefault(rid, []).append(answer)
         return answer
@@ -349,9 +362,14 @@ def signed_out_finished(recorder: Recorder, completed_at: float | None, now: flo
 
 
 def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: int,
-         adaptive: Adaptive | None = None, expect_reveal: bool = True) -> list[dict]:
+         adaptive: Adaptive | None = None, expect_reveal: bool = True, safe_tail: bool = False) -> list[dict]:
+    """safe_tail: the fixed lists end in their safe answers (a solver's list whose adaptive file could not be used),
+    so without `adaptive` they are played with fixed_guess. Other lists, such as the popularity replay's (best
+    expected points first), are played in order."""
     typed = recorder.typed
+    picked: dict[str, list[str]] = {}
     used: dict[str, int] = {}
+    clock = RoundClock()
     completed_at: float | None = None
     started = idle_since = time.monotonic()
     while recorder.reveal is None:
@@ -371,12 +389,18 @@ def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: i
             prompt = current_round(page, recorder.prompts)
             if prompt is not None:
                 recorder.round = prompt["id"]
+                clock.seen(prompt["id"], now)
             if prompt is not None and not round_won(recorder, prompt["id"]):
                 rid = prompt["id"]
                 options = guesses_for(prompt, guesses)
-                index = used.get(rid, 0)
+                index, fit = used.get(rid, 0), clock.fit(rid, time.monotonic())
                 if adaptive is not None:  # reaching here again in the same round: the last guess was rejected
-                    answer = adaptive.next(adaptive.key(prompt), index, options)
+                    answer = adaptive.next(adaptive.key(prompt), index, options, fit)
+                elif safe_tail:
+                    done = picked.setdefault(rid, [])
+                    answer = fixed_guess(options, done, tries, fit) if index < tries else None
+                    if answer is not None:
+                        done.append(answer)
                 else:
                     answer = options[index] if index < min(tries, len(options)) else None
                 if answer is not None:
@@ -396,11 +420,12 @@ def play(page: Page, recorder: Recorder, guesses: dict[str, list[str]], tries: i
                         print(f"{rid}: round closed before try {index + 1}", flush=True)
                         page.wait_for_timeout(REJECT_SETTLE_MS)
                         continue
+                    clock.sent(rid, entered_at)
                     print(f"{rid} try {index + 1}: {answer}", flush=True)
                     verdict = wait_for_verdict(page, recorder, sent_before, rid)
                     recorder.entering = False  # Enter sent nothing: a later submit is the page's own
                     typed.append({"round": rid, "text": prompt["text"], "try": index + 1, "answer": answer,
-                                  "accepted": verdict, "at_ms": round(1000 * (entered_at - started)),
+                                  "accepted": verdict, "fit": fit, "at_ms": round(1000 * (entered_at - started)),
                                   "reply_ms": round(1000 * (time.monotonic() - entered_at))})
                     if verdict:
                         page.wait_for_timeout(AFTER_SUBMIT_MS)
@@ -465,7 +490,8 @@ def main() -> int:
         if args.source == "archive":
             choose_archive_day(page, args.game)
         try:
-            play(page, recorder, guesses, args.tries, adaptive, expect_reveal=not args.signed_out)
+            play(page, recorder, guesses, args.tries, adaptive, expect_reveal=not args.signed_out,
+                 safe_tail=args.adaptive is not None)
         finally:
             write_json_atomic(LIVE_DIR / f"{name}.typed.json", recorder.typed)
             write_json_atomic(LIVE_DIR / f"{name}.replies.json", recorder.all_replies())

@@ -2,8 +2,8 @@
 
 `scripts/daily_run.py` plays one day end to end and records it.
 
-    python scripts/daily_run.py today [--pop-replay] [--force] [--dry-run] [--policy points6]
-    python scripts/daily_run.py archive --day N [--dry-run]
+    python scripts/daily_run.py today [--pop-replay] [--force] [--dry-run] [--policy points6] [--tries 48]
+    python scripts/daily_run.py archive --day N [--dry-run] [--tries 48]
     python scripts/daily_run.py report
 
 ## What `today` does
@@ -11,7 +11,7 @@
 1. Reads `/api/today` (no sign-in) and writes `data/live/day-<N>.json`.
 2. Stops with exit code 0 if the ledger already has a first play for the day.
 3. Solves blind: the solver gets the prompt text and nothing else about the day.
-4. Plays signed out in a throwaway browser, adaptive, 16 tries per round, as `day-<N>-first`.
+4. Plays signed out in a throwaway browser, adaptive, up to 48 tries per round, as `day-<N>-first`.
 5. Finishes the ledger record it began in step 4 and copies the day's files to `data/fresh/day-<N>/`.
 6. With `--pop-replay`: orders the guesses by the day's answer counts, which the site sends after a
    finished game, and plays once more as `day-<N>-pop`.
@@ -27,8 +27,29 @@ ends with a non-zero exit code; the log is `data/live/day-<N>.daily.log`.
 
 If a finished `day-<N>-first.replies.json` exists but is not in the ledger (played by hand), it is
 recorded and marked `imported`, not played again. Its policy is taken from `--policy`, its commit is left empty.
+Its budget is `--tries` if given, else 48, or 16 for old files whose replies do not name their round.
 
 A signed-out game has no reveal, so the day's full answer list is not captured.
+
+## Try budget and the clock
+
+The budget is `TRIES = 48` in `daily_run.py`; `--tries N` overrides it for one run. The solver plans for the same
+number the player uses, and the ledger records it. `solve.py` has the same default for points5, points6 and points7.
+
+A try takes about 0.33 s, so 48 tries need about 16 of a round's 25 seconds. If the site is slower, `play.py` plans
+each next guess for the tries that still fit (`scripts/round_clock.py`), instead of running out of time in the
+middle of a longer plan. One or two slow replies cost only the time they took; three in a row count as the site's
+pace. If the re-planner is not available, the solver's fixed list is played, and its safe last answer is brought
+forward when one more try fits. The popularity replay's list starts with its best answers and is played in order.
+`typed.json` keeps the number that fitted at each try as `fit`. Measurements:
+[try-budget](experiments/try-budget.md).
+
+## Kind terms
+
+Kind terms (category members, classes and medical lists from the kind index) are on by default, only with
+`--policy points6`. For the other policies, and with `--no-kind-terms`, both switches (`KRILLION_FACT_KINDS`,
+`POINTS6_KIND_TERMS`) are cleared: points7 would score these terms with a model that was not fitted for them.
+Values already set in the shell are replaced. The log's first line says which setting is in use.
 
 ## What `archive` does
 

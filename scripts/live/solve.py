@@ -32,6 +32,16 @@ from pathlib import Path
 import config as K
 from solver import Solver
 
+DAILY_TRIES = 48  # points5 / points6 / points7: about what fits in a 25-second round (docs/wiki/experiments/try-budget.md)
+POP_TRIES = 16
+OLD_TRIES = 6  # points / points2 / points3
+
+
+def default_tries(policy: str) -> int:
+    if policy in ("points5", "points6", "points7"):
+        return DAILY_TRIES
+    return POP_TRIES if policy == "pop" else OLD_TRIES
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -49,7 +59,9 @@ def main() -> int:
                          "popularity list in the last file is used, and accepted answers keep their tier")
     ap.add_argument("--utility", default="points",
                     help="points policy: points / kheavy / deep; points3: points (=many, default) / target500 / deep / switch")
-    ap.add_argument("--tries", type=int, default=6, help="points policy: tries per round")
+    ap.add_argument("--tries", type=int, default=None,
+                    help=f"tries per round to plan for (default: {DAILY_TRIES} for points5 / points6 / points7, "
+                         f"{POP_TRIES} for pop, {OLD_TRIES} for the older points policies)")
     ap.add_argument("--kind", default="flat", choices=["hier", "flat"], help="points policy: tier model")
     ap.add_argument("--adaptive", default=None, choices=["src", "learned", "fixed"],
                     help="points3 / points5 / points6: also write <out stem>.adaptive.npz for play.py --adaptive "
@@ -61,6 +73,10 @@ def main() -> int:
                     help="points5 / points6: serve the kind-feature packs (points5_kind_serve.py; same as "
                          "KRILLION_KIND=1); off by default")
     args = ap.parse_args()
+    if args.tries is None:
+        args.tries = default_tries(args.policy)
+    if args.tries < 1:
+        ap.error("--tries must be at least 1")
     if args.kind_features:
         import os
         os.environ["KRILLION_KIND"] = "1"
@@ -87,13 +103,12 @@ def main() -> int:
                 continue
             if asof >= latest_asof:
                 latest, latest_asof = rp, asof
-        tries = args.tries if "--tries" in sys.argv else 16  # the argparse default (6) belongs to another policy
         code = pop_extract.main([str(latest), "--prompts", str(args.prompts), "--out", str(pop_path)])
         if code:
             return code
         out = args.out or args.prompts.with_name(args.prompts.stem + ".pop.guesses.json")
         return pop_solve.main(["solve", "--prompts", str(args.prompts), "--popularity", str(pop_path),
-                               "--out", str(out), "--tries", str(tries), "--known", *map(str, args.replies)])
+                               "--out", str(out), "--tries", str(args.tries), "--known", *map(str, args.replies)])
     if args.policy in ("points5", "points6"):  # own models and history; no Solver needed
         from points5_solve import solve
         if args.policy == "points6":  # points5 + the fact engine (points6_solve.py)

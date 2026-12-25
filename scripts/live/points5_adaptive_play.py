@@ -72,8 +72,10 @@ def start_from(prep: dict, mode: str | None = None) -> dict:
 
 
 def next_guess(state: dict, last_reply) -> str | None:
-    """As points3_adaptive_play.next_guess; the first guess is the fixed order's first guess."""
-    if not state["done"] and state["last"] is None and not state["rej"]:
+    """As points3_adaptive_play.next_guess; the first guess is the fixed order's first guess, unless the clock
+    (state["fit"]) leaves fewer tries than that order was made for: then it is planned for those."""
+    cut = state["mode"] != "fixed" and P3AP.tries_left(state) < state["tries"]
+    if not state["done"] and state["last"] is None and not state["rej"] and not cut:
         t0 = time.perf_counter()
         state["last"] = state["first"]
         state["ms"].append(1000 * (time.perf_counter() - t0))

@@ -118,11 +118,16 @@ def _judged(replies: list[dict]) -> list[dict]:
     return [r for r in _submits(replies) if isinstance(r["body"], dict) and isinstance(r["body"].get("accepted"), bool)]
 
 
+def rounds_tagged(replies: list[dict]) -> bool:
+    """False for files from before play.py wrote each reply's round."""
+    return all(r.get("round") for r in _judged(replies))
+
+
 def _with_rounds(judged: list[dict], round_ids: list[str], budget: int) -> tuple[list[tuple[str, dict]], bool]:
     """Pair each judged answer with its round. Files from before play.py tagged replies have no round: there the
     round moves on at each acceptance, or after more rejections than the budget (the page sends one submit itself
     when the clock runs out). That is only certain when every round was won."""
-    if all(r.get("round") for r in judged):
+    if rounds_tagged(judged):
         return [(r["round"], r["body"]) for r in judged], False
     pairs, k, tries = [], 0, 0
     for reply in judged:

@@ -135,7 +135,8 @@ def next_guess(state: dict, last_reply) -> str | None:
         prio = state.get("prio6")
         if prio is not None and closed_post(int(prio[state["rej"]].sum()), state["closed6"]) < 0.5:
             prio = None
-        seq = prio_plan(pr, a_now, used, state["tries"] - k, state["rk"], prio)
+        left = P3AP.tries_left(state)
+        seq = prio_plan(pr, a_now, used, left, P3AP.rule_keep(state, left), prio)
     if not seq:
         state["done"] = True
         return None

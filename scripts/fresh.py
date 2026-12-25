@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -37,7 +38,21 @@ SUFFIXES = (
     ".typed.json",
     ".replies.json",
     ".reveal.json",
+    ".popularity.json",
+    ".daily.log",
 )
+# daily_run.py: one set of files per policy, and one per play (-first, -pop, -archive, and -first-2 ... if forced)
+PATTERNS = (
+    ".points*.*",
+    ".pop.*",
+    "-first*.json",
+    "-first*.npz",
+    "-pop*.json",
+    "-archive*.json",
+    "-archive*.npz",
+)
+# The play whose answers and score stand for the day: the first one, never a popularity replay.
+FIRST_PLAYS = ("-first", "", "-archive")
 
 
 def read_json(path: Path):
@@ -54,34 +69,71 @@ def submissions(replies: list[dict] | None) -> list[dict]:
     return rows
 
 
+def counted_accepts(replies: list[dict] | None) -> list[dict]:
+    """The accepted answers that count: one per round, the first (older files do not name the round)."""
+    kept: list[dict] = []
+    rounds: set[str] = set()
+    for reply in replies or []:
+        body, round_id = reply.get("body"), reply.get("round")
+        if not submissions([reply]) or not isinstance(body, dict) or not body.get("accepted") or round_id in rounds:
+            continue
+        kept.append(body)
+        if round_id:
+            rounds.add(round_id)
+    return kept
+
+
+def write_index(rows: list[dict]) -> None:
+    temp = INDEX_PATH.with_name(INDEX_PATH.name + ".tmp")
+    temp.write_text(json.dumps(sorted(rows, key=lambda row: row["day"]), indent=1), encoding="utf-8")
+    os.replace(temp, INDEX_PATH)
+
+
+def lacks(day: int, names: list[str]) -> bool:
+    """Whether the index misses this day, or one of these files that is there to copy."""
+    row = next((row for row in read_json(INDEX_PATH) or [] if row["day"] == day), None)
+    return row is None or any(name not in row["files"] and (LIVE_DIR / name).is_file() for name in names)
+
+
+def day_files(day: int) -> list[Path]:
+    """Every file of the day to keep, without the temporary and unfinished ones."""
+    named = [LIVE_DIR / f"day-{day}{suffix}" for suffix in SUFFIXES]
+    matched = [path for pattern in PATTERNS for path in sorted(LIVE_DIR.glob(f"day-{day}{pattern}"))]
+    kept = [p for p in dict.fromkeys(named + matched) if p.is_file() and p.suffix != ".tmp"]
+    return [p for p in kept if ".incomplete-" not in p.name]
+
+
+def first_non_empty(folder: Path, day: int, ending: str):
+    """The first of the day's plays that has this file with something in it."""
+    found = (read_json(folder / f"day-{day}{play}{ending}") for play in FIRST_PLAYS)
+    return next((value for value in found if value), None)
+
+
 def add(day: int, date: str | None, source: str) -> dict:
     target = FRESH_DIR / f"day-{day}"
     target.mkdir(parents=True, exist_ok=True)
     copied = []
-    for suffix in SUFFIXES:
-        origin = LIVE_DIR / f"day-{day}{suffix}"
-        if origin.exists():
-            shutil.copy2(origin, target / origin.name)
-            copied.append(origin.name)
+    for origin in day_files(day):
+        shutil.copy2(origin, target / origin.name)
+        copied.append(origin.name)
     if not copied:
         raise FileNotFoundError(f"no files for day {day} in {LIVE_DIR}")
 
-    judged = submissions(read_json(target / f"day-{day}.replies.json"))
-    accepted = [row for row in judged if row.get("accepted")]
-    reveal = read_json(target / f"day-{day}.reveal.json")
+    replies = first_non_empty(target, day, ".replies.json")
+    accepted = counted_accepts(replies)
+    reveal = first_non_empty(target, day, ".reveal.json")
     record = {
         "day": day,
         "date": date,
         "source": source,
         "prompts": read_json(target / f"day-{day}.json"),
-        "submissions": judged,
+        "submissions": submissions(replies),
         "score": sum(row.get("score", 0) for row in accepted),
         "krillions_hit": sum(row.get("tier") == "krillion" for row in accepted),
         "reveal_captured": bool(reveal),
         "files": copied,
     }
-    index = [row for row in (read_json(INDEX_PATH) or []) if row["day"] != day] + [record]
-    INDEX_PATH.write_text(json.dumps(sorted(index, key=lambda row: row["day"]), indent=1), encoding="utf-8")
+    write_index([row for row in (read_json(INDEX_PATH) or []) if row["day"] != day] + [record])
     return record
 
 

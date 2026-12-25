@@ -105,6 +105,7 @@ class FakePage:
         rnd = self.rounds[self.k]
         ok = text in rnd["accepted"]
         self.log[rnd["id"]].append((text, ok))
+        self.recorder.submits.append({"request": None, "round": self.recorder.round, "accepted": ok})
         self.idle = 0
         if ok or len(self.log[rnd["id"]]) >= rnd.get("limit", 99):
             self._advance()
@@ -125,6 +126,13 @@ class FakeRecorder:
     def __init__(self, rounds: list[dict]) -> None:
         self.prompts = [{"id": r["id"], "text": r["text"]} for r in rounds]
         self.reveal = None
+        self.round = None
+        self.submits: list[dict] = []
+        self.typed: list[dict] = []
+        self.endings: set[str] = set()
+
+    def has_reply(self, ending: str) -> bool:
+        return any(e.endswith(ending) for e in self.endings)
 
 
 def run(rounds: list[dict], guesses: dict, adaptive_path: Path | None, tries: int | None = TRIES):
@@ -358,6 +366,222 @@ def test_adaptive_round_matched_by_text() -> None:
     AP.dump({"p7": {**synthetic_prep(7), "text": "Name a fruit [x]"}}, path)
     adaptive, _ = play.load_adaptive(path, None, None)
     assert adaptive.key({"id": "site-id", "text": "name a fruit [x]"}) == "p7"
+
+
+class TimedPage(FakePage):
+    """Counts waits, and delivers verdicts as `verdicts` says: "now", "never" or "late" (after the fallback)."""
+
+    def __init__(self, rounds: list[dict], recorder: FakeRecorder, verdicts: str = "now") -> None:
+        super().__init__(rounds, recorder)
+        self.verdicts, self.waits, self.held = verdicts, [], []
+
+    def submit(self, text: str) -> None:
+        shown = self.rounds[self.k]["id"]
+        assert self.recorder.round == shown, f"typed for {self.recorder.round} while {shown} was open"
+        ok = text in self.rounds[self.k]["accepted"]
+        self.log[shown].append((text, ok))
+        self.recorder.submits.append({"request": None, "round": shown, "accepted": ok})
+        if self.verdicts != "now":
+            self.recorder.submits[-1]["accepted"] = None
+            self.held.append((len(self.recorder.submits) - 1, ok))
+        elif ok:
+            self._advance()
+
+    def wait_for_timeout(self, ms: int) -> None:
+        self.waits.append(ms)
+        if self.verdicts == "late" and sum(self.waits) > play.AFTER_SUBMIT_MS and self.held:
+            n, ok = self.held.pop(0)
+            self.recorder.submits[n]["accepted"] = ok
+        if len(self.waits) > 400:
+            self._advance()
+
+
+def timed_game(accepted: set[str], verdicts: str, n_guesses: int = 4) -> tuple[TimedPage, list[dict]]:
+    play._click_if_visible = lambda *a, **k: False
+    rounds = [dict(id="r1", text="Name a thing", accepted=accepted)]
+    rec = FakeRecorder(rounds)
+    page = TimedPage(rounds, rec, verdicts)
+    typed = play.play(page, rec, {"r1": [f"g{i}" for i in range(n_guesses)]}, n_guesses)
+    return page, typed
+
+
+def test_reply_sets_the_pause() -> None:
+    """A rejection costs only the short settle, an acceptance the full pause."""
+    page, typed = timed_game({"g2"}, "now")
+    assert page.waits == [play.REJECT_SETTLE_MS] * 2 + [play.AFTER_SUBMIT_MS], page.waits
+    assert [t["accepted"] for t in typed] == [False, False, True]
+
+
+def test_pending_submit_is_waited_for() -> None:
+    """A submit without a reply holds the next answer back for PENDING_MAX_MS, not only for the usual pause."""
+    page, typed = timed_game(set(), "never", n_guesses=2)
+    assert page.waits[:play.PENDING_MAX_MS // play.REPLY_POLL_MS] == [play.REPLY_POLL_MS] * (
+        play.PENDING_MAX_MS // play.REPLY_POLL_MS)
+    assert typed[0]["accepted"] is None
+
+
+def test_wait_ends_without_submit_with_the_round_or_with_an_empty_reply() -> None:
+    def waited(submits: list[dict], shown: str = "Name a cat") -> int:
+        rounds = [dict(id="r1", text="Name a cat", accepted=set()), dict(id="r2", text="Name a dog", accepted=set())]
+        rec = FakeRecorder(rounds)
+        page = TimedPage(rounds, rec)
+        page.k, rec.submits = int(shown != "Name a cat"), submits
+        assert play.wait_for_verdict(page, rec, 0, "r1") is None
+        return sum(page.waits)
+
+    pending = {"round": "r1", "accepted": None}
+    assert waited([]) == play.AFTER_SUBMIT_MS  # Enter sent nothing
+    assert waited([pending], "Name a dog") == play.AFTER_SUBMIT_MS  # the round is over
+    assert waited([{**pending, "replied": True}]) == 0  # answered, but without a verdict
+    assert waited([{**pending, "accepted": True, "auto": True}]) == play.AFTER_SUBMIT_MS  # the page's own submit
+    assert waited([pending]) == play.PENDING_MAX_MS
+
+
+def test_submit_spacing() -> None:
+    rec = FakeRecorder([])
+    assert play.spacing_wait_ms(rec, 10.0) == 0
+    rec.submits = [{"at": 10.0}]
+    assert play.spacing_wait_ms(rec, 10.0) == play.MIN_SUBMIT_SPACING_MS
+    assert 199 <= play.spacing_wait_ms(rec, 10.1) <= 201 and play.spacing_wait_ms(rec, 10.5) == 0
+
+
+def test_budget_above_16() -> None:
+    """A file solved for 24 tries is played for all 24, whether --tries is given or taken from the file."""
+    path = OUT / "play_adaptive.24.adaptive.npz"
+    AP.dump({"p1": {**synthetic_prep(4), "tries": 24}}, path)
+    for tries in (None, 24):
+        log, typed, _ = run([dict(id="p1", text="Name a thing", accepted=set())], {"p1": []}, path, tries)
+        assert len(log["p1"]) == 24 == len({t for t, _ in log["p1"]}) and typed[-1]["try"] == 24
+
+
+def test_typed_survives_an_exception() -> None:
+    rounds = [dict(id="r1", text="Name a thing", accepted=set())]
+    rec = FakeRecorder(rounds)
+    page = TimedPage(rounds, rec)
+    page.wait_for_timeout = lambda ms: 1 / 0
+    try:
+        play.play(page, rec, {"r1": ["g0"]}, 1)
+        raise AssertionError("no exception")
+    except ZeroDivisionError:
+        assert [t["answer"] for t in rec.typed] == ["g0"]
+
+
+def test_late_acceptance_stops_the_round() -> None:
+    """The reply to g0 comes after the fallback pause: nothing further is typed once it says accepted."""
+    page, _ = timed_game({"g0"}, "late")
+    assert len(page.log["r1"]) <= 2, page.log
+    rec = FakeRecorder([dict(id="r1", text="x")])
+    rec.submits = [{"round": "r1", "accepted": True}, {"round": "r2", "accepted": False}]
+    assert play.round_won(rec, "r1") and not play.round_won(rec, "r2")
+
+
+def test_never_types_into_the_next_round() -> None:
+    """The round turns over while the text goes in: the answer is wiped, not submitted."""
+    rounds = [dict(id="r1", text="Name a cat", accepted=set()), dict(id="r2", text="Name a dog", accepted=set())]
+    rec = FakeRecorder(rounds)
+    page = TimedPage(rounds, rec)
+    real_fill = FakeBox.fill
+
+    def slow_fill(box, text, timeout=0):
+        real_fill(box, text, timeout)
+        if text:
+            box.page.k = 1
+
+    FakeBox.fill = slow_fill
+    try:
+        assert play.enter_answer(page, rec, "r1", "Tabby") is False
+    finally:
+        FakeBox.fill = real_fill
+    assert page.buffer == "" and not rec.submits
+    assert play.enter_answer(page, rec, "r1", "Tabby") is False and not rec.submits  # already on r2
+
+
+class Req:
+    method, url = "POST", "https://krillion.io/api/submit"
+
+    def __init__(self, post_data: str | None = None) -> None:
+        self.post_data = post_data
+
+
+class Resp:
+    def __init__(self, request: Req, body: object, status: int = 200) -> None:
+        self.request, self.url, self._body, self.status = request, request.url, body, status
+
+    def json(self) -> object:
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+def new_recorder() -> play.Recorder:
+    return play.Recorder(type("P", (), {"on": lambda *a: None, "route": lambda *a: None})())
+
+
+def test_recorder_matches_replies_to_requests() -> None:
+    rec, first, second = new_recorder(), Req(), Req()
+    rec.round, rec.entering = "p1", True
+    rec._on_request(first)
+    rec.round = "p2"
+    rec._on_request(second)
+    rec._on_response(Resp(first, {"accepted": False}))  # late reply of the earlier round
+    assert [s["auto"] for s in rec.submits] == [False, True]  # no Enter before the second: sent by the page
+    assert [s["accepted"] for s in rec.submits] == [False, None] and rec.replies[0]["round"] == "p1"
+    rec._on_response(Resp(second, {"error": "slow down"}))  # no verdict: neither accepted nor rejected
+    assert rec.submits[1]["accepted"] is None and rec.replies[1]["round"] == "p2"
+
+
+def test_page_submit_is_told_apart_by_its_answer() -> None:
+    rec = new_recorder()
+    rec.round, rec.entering, rec.answer = "p1", True, "Red  Panda"
+    rec._on_request(Req('{"answer": ""}'))  # the clock ran out before our own request
+    rec._on_request(Req('{"answer": "red panda"}'))
+    assert [s["auto"] for s in rec.submits] == [True, False] and not rec.entering
+    assert play.carries_answer(Req('{"q": 1}'), "x") is None and play.carries_answer(Req("junk"), "x") is None
+
+
+def test_enter_that_sends_nothing_is_given_up_on() -> None:
+    for press in (lambda *a, **k: None, lambda *a, **k: 1 / 0):  # no request, or an exception
+        rounds = [dict(id="r1", text="Name a thing", accepted=set())]
+        rec = FakeRecorder(rounds)
+        page, real = TimedPage(rounds, rec), FakeBox.press
+        play._click_if_visible, FakeBox.press = (lambda *a, **k: False), press
+        try:
+            play.play(page, rec, {"r1": ["g0"]}, 1)
+        finally:
+            FakeBox.press = real
+        assert rec.entering is False
+
+
+def test_unreadable_and_missing_replies_leave_a_stub() -> None:
+    rec = new_recorder()
+    rec.round = "p1"
+    requests = [Req(), Req(), Req()]
+    for request in requests:
+        rec.entering = True
+        rec._on_request(request)
+    rec._on_response(Resp(requests[0], ValueError("no body")))
+    rec._on_failed(requests[1])
+    saved = rec.all_replies()
+    assert [r["error"] for r in saved] == ["unreadable reply", "request failed", "no reply"]
+    assert all(r["round"] == "p1" and r["body"] is None and not r["auto"] for r in saved)
+    json.dumps(saved)  # can be written
+    other = Req()
+    other.url = "https://krillion.io/api/announcements/current"
+    rec._on_response(Resp(other, ValueError("not JSON")))
+    assert len(rec.replies) == 2
+
+
+def test_signed_out_game_ends_without_reveal() -> None:
+    rounds = [dict(id="r1", text="Name a thing", accepted={"g0"})]
+    rec = FakeRecorder(rounds)
+    page = TimedPage(rounds, rec)
+    page._advance = lambda: (setattr(page, "open", False),
+                             rec.endings.update({"/api/today/complete", "/api/answer-popularity"}))
+    typed = play.play(page, rec, {"r1": ["g0"]}, 1, expect_reveal=False)
+    assert len(typed) == 1 and rec.reveal is None
+    rec.endings = {"/api/today/complete"}
+    assert not play.signed_out_finished(rec, None, 0.0) and not play.signed_out_finished(rec, 100.0, 105.0)
+    assert play.signed_out_finished(rec, 100.0, 100.1 + play.POPULARITY_GRACE_SECONDS)
 
 
 if __name__ == "__main__":

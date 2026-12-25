@@ -271,3 +271,19 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
   rows) was fixed; corrected kinds2 forward result is 0.0 +/- 1.2 adaptive. See
   experiments/points6-facts.md and experiments/kind-index.md.
 - Day 160 is not played by the solver's scheduled run: the owner plays it.
+
+## 2026-12-25
+
+- Daily run automated: `scripts/daily_run.py today --pop-replay` (prompts -> blind solve -> signed-out
+  play -> ledger `data/fresh/runs.json` -> `data/fresh/`). One blind first play per day; popularity
+  replays, forced plays and retries are recorded apart. See daily-run.md.
+- play.py: a signed-out game now ends on the `/api/today/complete` reply (it used to wait 7 minutes
+  for a reveal that never comes), and each try waits for its own `/api/submit` reply: a rejected try
+  now costs about 0.3 s (was a fixed 1.5 s), with a 300 ms floor between submits. Sixteen tries take
+  about 5 s of the 25-second round, so the try budget, not the clock, is the limit.
+- Day 163 (2026-12-25), first true blind first play of points6 (learned adaptive, 16 tries, signed
+  out): 485, better than 94% of players. Five deep cuts, one rare, one round with nothing accepted
+  in 16 tries (a "something people get removed by a doctor" prompt: the candidates were procedures,
+  not body parts). Popularity replay of the same day: 595, better than 99.76%; reported apart.
+- points6 through solve.py needs `--tries 16`: without it the plan is made for 6 tries (the argparse
+  default belongs to another policy). daily_run.py always passes it.

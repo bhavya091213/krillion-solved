@@ -73,6 +73,7 @@ further down use a different model that passed its own leak audit; they are not 
 | [pool-wiring](experiments/pool-wiring.md) | Pool v2 (27.9M embedded terms) wired in as "points7": 0.9% of retrieved terms are accepted; days 101-156 500+ 22.8% -> 21.0% (-1.8 +/- 2.2). No gain; points6 stays the default. |
 | [kind-features](experiments/kind-features.md) | Half of all tries are answers of the wrong kind. Kind-agreement signals: +2.7 points per round [-2.0, +7.3] on days 101-156; soft matching +5.1 [+0.8, +9.3] but fragile. Served behind an option, off by default. |
 | [kind-index](experiments/kind-index.md) | Kind -> members lists from Wikipedia categories (415,893 kinds; 472 of 1,274 dev prompts resolve, 24.5% of direct members accepted) and medical ontologies (18 prompts). As points6 kind terms: pooled dev mean game +16.1 +/- 2.8 adaptive; days 101-156 flat. On for the page and chat only. |
+| [daily-run](daily-run.md) | `scripts/daily_run.py`: one command that fetches the day's prompts, solves blind, plays signed out and records the result in a ledger; first plays, popularity replays and retries are kept apart. First blind play of the current solver: day 163, 485 (better than 94%). |
 
 The older sections below (scoreboard, locked test) belong to the earlier Krillion-first direction.
 

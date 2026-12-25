@@ -311,4 +311,10 @@ Newest at the bottom. Scores are development prompts, 5-fold cross-validated, un
 - Day 163, the whole daily command with the final settings (48 tries, kind terms on), recorded as a
   forced replay and left out of the averages: 545 again (five deep cuts, two rares).
 - Archive days 160-162 are not played yet: day 162's prompts were captured and solved in a dry run.
+- Is fresher history worth having? Replay at 48 tries with the history cut off before each test day
+  (models unchanged, all history features recomputed), pooled over days 61-126 (454 prompts): one week
+  staler -3.6 +/- 5.8 mean game, one month staler -14.2 +/- 8.4; dropping the OLDEST month instead
+  costs the same (-13.4 +/- 7.0), so what matters is history size, not recency. The nearest past
+  prompt is from the last 7 days for 7.9% of prompts (4.6% by chance). Decision: newly played days are
+  not appended to the play-time history for now; it would be low-priority upkeep, not a route to 500+.
 
